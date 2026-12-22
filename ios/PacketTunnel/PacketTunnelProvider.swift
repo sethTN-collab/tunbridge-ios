@@ -76,7 +76,7 @@ private func splitV4(_ cidr: String) -> (String, String)? {
     let addr = String(parts[0])
     let prefix = parts.count > 1 ? Int(parts[1]) ?? 24 : 32
     guard addr.contains(".") else { return nil }
-    return (addr, v4Mask(prefix: prefix))
+    return (addr, v4Mask(prefixLength: prefix))
 }
 
 private func splitV6(_ cidr: String) -> (String, Int)? {
