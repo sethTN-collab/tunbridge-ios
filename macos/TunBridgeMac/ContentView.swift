@@ -15,9 +15,9 @@ struct ContentView: View {
             }
             Section("Fail-over + fail-back (optional)") {
                 Toggle("Enable fail-over to fallback", isOn: $failoverEnabled)
-                    .onChange(of: failoverEnabled) { TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }
+                    .onChange(of: failoverEnabled) { _ in TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }
                 TextEditor(text: $fallbackConfig).frame(minHeight: 120)
-                    .onChange(of: fallbackConfig) { TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }
+                    .onChange(of: fallbackConfig) { _ in TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }
                 Text("Fail-back returns to the primary automatically after a 30min hold-down.")
                     .font(.caption)
                 Text("Last event: \(lastEvent)").font(.caption)
