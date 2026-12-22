@@ -14,7 +14,7 @@ private struct sockaddr_ctl_t {
     var sc_reserved: (UInt32, UInt32, UInt32, UInt32, UInt32) = (0, 0, 0, 0, 0)
 }
 private let AF_SYSTEM: UInt8 = 32
-private let CTLIOCGINFO: UInt32 = 0xC0644E03 // _IOWR('N', 3, struct ctl_info), 64-bit
+private let CTLIOCGINFO: UInt = 0xC0644E03 // _IOWR('N', 3, struct ctl_info), 64-bit
 private let MAX_KCTL_NAME = 96
 
 class PacketTunnelProvider: NEPacketTunnelProvider {
