@@ -3,26 +3,44 @@ import NetworkExtension
 import Darwin
 import WgtunnelCore // gomobile framework (named from -o WgtunnelCore.xcframework)
 
+// sys/kern_control.h types are not re-exported by Darwin on iOS, so declare the layout here
+// (same approach as wireguard-apple's WireGuardKitC shim, inlined for the extension target).
+private struct sockaddr_ctl_t {
+    var sc_len: UInt8 = 0
+    var sc_family: UInt8 = 0
+    var ss_sysaddr: UInt16 = 0
+    var sc_id: UInt32 = 0
+    var sc_unit: UInt32 = 0
+    var sc_reserved: (UInt32, UInt32, UInt32, UInt32, UInt32) = (0, 0, 0, 0, 0)
+}
+private let AF_SYSTEM: UInt8 = 32
+private let CTLIOCGINFO: UInt32 = 0xC0644E03 // _IOWR('N', 3, struct ctl_info), 64-bit
+private let MAX_KCTL_NAME = 96
+
 class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // The public API does not expose the utun fd; find it by scanning open fds for the
     // utun control socket (same approach as wireguard-apple's WireGuardAdapter).
     private var tunnelFileDescriptor: Int32? {
-        var ctlInfo = ctl_info()
-        withUnsafeMutablePointer(to: &ctlInfo.ctl_name) {
-            $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: $0.pointee)) {
-                _ = strcpy($0, "com.apple.net.utun_control")
-            }
-        }
+        let info = UnsafeMutableRawBufferPointer.allocate(byteCount: 4 + MAX_KCTL_NAME, alignment: 4)
+        defer { info.deallocate() }
+        info.storeBytes(of: UInt32(0), as: UInt32.self) // ctl_id, filled by CTLIOCGINFO
+        "com.apple.net.utun_control".withCString { strcpy(info.baseAddress!.advanced(by: 4), $0) }
+        var ctlId: UInt32 = 0
         for fd: Int32 in 0...1024 {
-            var addr = sockaddr_ctl()
-            var len = socklen_t(MemoryLayout<sockaddr_ctl>.size)
-            let ret = withUnsafeMutablePointer(to: &addr) { ptr in
-                getsockopt(fd, SYSPROTO_CONTROL, 2 /* CTLIOCGINFO */, ptr, &len)
+            var addr = sockaddr_ctl_t()
+            var len = socklen_t(MemoryLayout<sockaddr_ctl_t>.size)
+            var ret: Int32 = -1
+            withUnsafeMutablePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { ret = getpeername(fd, $0, &len) }
             }
-            if ret == 0 && addr.sc_id == ctlInfo.ctl_id {
-                return fd
+            if ret != 0 || addr.sc_family != AF_SYSTEM { continue }
+            if ctlId == 0 {
+                ret = ioctl(fd, CTLIOCGINFO, info.baseAddress)
+                if ret != 0 { continue }
+                ctlId = info.load(as: UInt32.self)
             }
+            if addr.sc_id == ctlId { return fd }
         }
         return nil
     }
