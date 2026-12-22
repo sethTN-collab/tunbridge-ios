@@ -1,6 +1,6 @@
 import Foundation
 import NetworkExtension
-import Mobile // gomobile framework (package mobile -> Mobile.framework)
+import WgtunnelCore // gomobile framework (named from -o WgtunnelCore.xcframework)
 
 class PacketTunnelProvider: NEPacketTunnelProvider {
 
@@ -11,8 +11,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler(nil)
             return
         }
-        // gomobile exposes Go func StartTunnel as MobileStartTunnel(config, tunFd)
-        let err = MobileStartTunnel(config, fd)
+        // gomobile exposes Go func StartTunnel as WgtunnelCoreStartTunnel(config, tunFd)
+        let err = WgtunnelCoreStartTunnel(config, fd)
         if err != nil {
             completionHandler(err as NSError?)
             return
@@ -25,7 +25,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        MobileStopTunnel()
+        WgtunnelCoreStopTunnel()
         completionHandler()
     }
 }
