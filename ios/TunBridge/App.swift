@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct WGTunnelApp: App {
+struct TunBridgeApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()

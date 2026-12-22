@@ -1,4 +1,4 @@
-ios/Frameworks/WgtunnelCore.xcframework/
+ios/Frameworks/TunBridgeCore.xcframework/
 build/
 DerivedData/
 gomobile/go.sum

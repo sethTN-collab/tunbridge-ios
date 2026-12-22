@@ -1,7 +1,7 @@
 import Foundation
 import NetworkExtension
 import Darwin
-import WgtunnelCore // gomobile framework (named from -o WgtunnelCore.xcframework)
+import TunBridgeCore // gomobile framework (named from -o TunBridgeCore.xcframework)
 
 // sys/kern_control.h types are not re-exported by Darwin on iOS, so declare the layout here
 // (same approach as wireguard-apple's WireGuardKitC shim, inlined for the extension target).

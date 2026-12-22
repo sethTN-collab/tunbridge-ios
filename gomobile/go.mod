@@ -1,4 +1,4 @@
-module github.com/sethTN-collab/wgtunnel-ios/gomobile
+module github.com/sethTN-collab/tunbridge-ios/gomobile
 
 go 1.27.0
 

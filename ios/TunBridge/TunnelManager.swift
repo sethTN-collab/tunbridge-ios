@@ -2,7 +2,7 @@ import Foundation
 import NetworkExtension
 
 enum TunnelManager {
-    static let suite = "group.com.sethtn.wgtunnel"
+    static let suite = "group.com.sethtn.tunbridge"
     static let defaults = UserDefaults(suiteName: suite)
 
     static func saveConfig(_ config: String) { defaults?.set(config, forKey: "wgConfig") }
@@ -12,7 +12,7 @@ enum TunnelManager {
         let mgr = NEVPNManager.shared()
         mgr.loadFromPreferences { _ in
             let proto = NETunnelProviderProtocol()
-            proto.providerBundleIdentifier = "com.sethtn.wgtunnel.PacketTunnel"
+            proto.providerBundleIdentifier = "com.sethtn.tunbridge.PacketTunnel"
             proto.providerConfiguration = ["wgConfig": loadConfig() ?? ""]
             mgr.protocolConfiguration = proto
             mgr.isEnabled = true
