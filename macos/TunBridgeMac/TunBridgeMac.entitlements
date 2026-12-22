@@ -6,5 +6,7 @@
 	<array><string>group.com.sethtn.tunbridge</string></array>
 	<key>com.apple.developer.networking.networkextension</key>
 	<array><string>packet-tunnel-provider</string></array>
+	<key>keychain-access-groups</key>
+	<array><string>$(AppIdentifierPrefix)group.com.sethtn.tunbridge</string></array>
 </dict>
 </plist>

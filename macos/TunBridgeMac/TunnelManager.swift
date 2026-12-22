@@ -2,20 +2,24 @@ import Foundation
 import NetworkExtension
 
 /// macOS tunnel manager. Unlike iOS (NEVPNManager.shared), macOS uses
-/// NETunnelProviderManager. Shares the app-group suite with iOS so config and
-/// fail-over state are common across platforms.
+/// NETunnelProviderManager. Configs live in the Keychain via ConfigStore
+/// (review H-13); providerConfiguration carries only references. Managers are
+/// matched by provider bundle id (review: managers?.first could reconfigure
+/// another VPN's profile).
 enum TunnelManager {
     static let suite = "group.com.sethtn.tunbridge"
     static let defaults = UserDefaults(suiteName: suite)
     static let providerBundleId = "com.sethtn.tunbridge.mac.PacketTunnel"
 
-    static func saveConfig(_ config: String) { defaults?.set(config, forKey: "wgConfig") }
-    static func loadConfig() -> String? { defaults?.string(forKey: "wgConfig") }
-    static func saveFailover(_ fallbackConfig: String, enabled: Bool) {
-        defaults?.set(fallbackConfig, forKey: "wgFallbackConfig")
+    @discardableResult
+    static func saveConfig(_ config: String) -> Bool { ConfigStore.save(config, forKey: ConfigStore.keyConfig) }
+    static func loadConfig() -> String? { ConfigStore.load(ConfigStore.keyConfig) }
+    @discardableResult
+    static func saveFailover(_ fallbackConfig: String, enabled: Bool) -> Bool {
         defaults?.set(enabled, forKey: "failoverEnabled")
+        return ConfigStore.save(fallbackConfig, forKey: ConfigStore.keyFallback)
     }
-    static func loadFallbackConfig() -> String { defaults?.string(forKey: "wgFallbackConfig") ?? "" }
+    static func loadFallbackConfig() -> String { ConfigStore.load(ConfigStore.keyFallback) ?? "" }
     static func loadFailoverEnabled() -> Bool { defaults?.bool(forKey: "failoverEnabled") ?? false }
     static func lastFailoverEvent() -> String { defaults?.string(forKey: "lastFailoverEvent") ?? "none" }
     static func bumpGeneration() {
@@ -23,20 +27,24 @@ enum TunnelManager {
         defaults?.set((defaults?.integer(forKey: "failoverGeneration") ?? 0) + 1, forKey: "failoverGeneration")
     }
 
+    /// The manager belonging to THIS app (review: never mutate managers?.first).
+    private static func ourManager(_ managers: [NETunnelProviderManager]?) -> NETunnelProviderManager? {
+        managers?.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerBundleId }
+    }
+
     static func start(completion: @escaping (Error?) -> Void) {
         bumpGeneration()
         NETunnelProviderManager.loadAllFromPreferences { managers, err in
             if let err = err { completion(err); return }
-            let mgr = managers?.first ?? NETunnelProviderManager()
+            let mgr = ourManager(managers) ?? NETunnelProviderManager()
             mgr.loadFromPreferences { err in
                 if let err = err { completion(err); return }
                 let proto = NETunnelProviderProtocol()
                 proto.providerBundleIdentifier = providerBundleId
                 proto.serverAddress = "TunBridge"
-                let fallback = loadFallbackConfig()
                 proto.providerConfiguration = [
-                    "wgConfig": loadConfig() ?? "",
-                    "wgFallbackConfigs": fallback.isEmpty ? [] : [fallback],
+                    "configRef": ConfigStore.keyConfig,
+                    "fallbackRef": ConfigStore.keyFallback,
                     "failoverEnabled": NSNumber(value: loadFailoverEnabled()),
                 ]
                 mgr.protocolConfiguration = proto
@@ -60,13 +68,13 @@ enum TunnelManager {
     static func stop() {
         bumpGeneration()
         NETunnelProviderManager.loadAllFromPreferences { managers, _ in
-            managers?.first?.connection.stopVPNTunnel()
+            ourManager(managers)?.connection.stopVPNTunnel()
         }
     }
 
     static func status(completion: @escaping (NEVPNStatus) -> Void) {
         NETunnelProviderManager.loadAllFromPreferences { managers, _ in
-            completion(managers?.first?.connection.status ?? .invalid)
+            completion(ourManager(managers)?.connection.status ?? .invalid)
         }
     }
 }

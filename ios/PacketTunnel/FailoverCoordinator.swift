@@ -2,30 +2,38 @@ import Foundation
 import NetworkExtension
 import TunBridgeCore
 
-/// Swift-side DDNS recovery + fail-over + fail-back for TunBridge (option B).
+/// Swift-side DDNS recovery + fail-over + fail-back for TunBridge.
 ///
-/// Design lessons applied from the reviewed Android implementation:
-/// - never stop the tunnel: switches go through MobileApplyConfig (IPC set),
-///   so the utun interface stays up — no stop/start plaintext gap
-/// - DDNS refresh (MobileRefreshEndpoint) is attempted BEFORE failing over;
-///   MobileApplyConfig also re-resolves hostnames at apply time (Go side)
-/// - per-switch budget (max 3 per 6h, shared by fail-forward AND fail-back
-///   attempts), persisted in the app group — bounds worst-case flapping
-/// - HOLD (keep current tunnel + record reason) when no candidate remains —
-///   never stop-all
-/// - manual user actions cancel pending switches via a generation counter
-/// - fail-back: while healthy on a fallback, after a hold-down (30 min) try
-///   the primary config once; verify a fresh handshake within one grace
-///   window, else return to the fallback. Hysteresis = hold-down + budget.
+/// Revised after rigorous review round 1 (REVIEW-round1.md). Key changes:
+/// - Health check respects WireGuard's rekey cadence (RekeyAfterTime=120s,
+///   verified in engine source): stale threshold 180s, never-handshook grace
+///   90s after start/switch, 3 consecutive stale ticks required, any-peer
+///   semantics, and rx-progress overrides staleness (proof of life).
+/// - Fail-back verification latches on a handshake timestamp AFTER the apply
+///   (absolute lastHandshakeTimeSec from StatusJSON), not an age sample.
+/// - Budget (shared 3-per-6h pool, Ben's call) is spent ONLY on confirmed
+///   switches; failed attempts and reverts are free; fail-back retries are
+///   capped at 2 per episode, then fail-back disarms until the next
+///   forward fail-over or tunnel restart (eliminates budget starvation).
+/// - failover cursor is in-memory, reset on return to primary, advanced only
+///   on successful apply.
+/// - Generation mismatch cancels in-flight work and RE-ARMS (no permanent
+///   disable); engine faults are surfaced and recovery is attempted;
+///   start/stop are queue-confined (no data race); error text is reduced to
+///   fixed categories before persisting; nil app-group suite fails closed.
+/// - In-session timers use the monotonic clock; wall clock is used only for
+///   the persisted budget window (with negative-delta clamping).
 private struct PeerStatus: Decodable {
     let endpoint: String
     let handshakeAgeSec: Int64
+    let lastHandshakeTimeSec: Int64
     let rxBytes: Int64
     let txBytes: Int64
 }
 private struct TunnelStatus: Decodable {
     let running: Bool
     let name: String?
+    let error: String?
     let peers: [PeerStatus]
 }
 
@@ -36,40 +44,77 @@ final class FailoverCoordinator {
     private let queue = DispatchQueue(label: "com.sethtn.tunbridge.failover")
     private var timer: DispatchSourceTimer?
 
-    private let staleThresholdSec: Int64 = 30   // handshake older than this = unhealthy
-    private let ddnsGraceSec: Int64 = 15        // wait this long after a DDNS refresh
-    private let maxSwitchesPerWindow = 3
+    // Health timing (see header). 180s > RekeyAfterTime(120s) + margin.
+    private let staleThresholdSec: Int64 = 180
+    private let neverHandshookGraceSec: Int64 = 90
+    private let sustainedStaleTicksRequired = 3
+    private let rxProgressWindowSec: Int64 = 60
+    private let ddnsGraceSec: Int64 = 15
+    private let failbackGraceSec: Int64 = 60
+    private let maxSwitchesPerWindow = 3          // shared pool (Ben's call)
     private let windowSec: Int64 = 6 * 3600
     private let tickSec: Int64 = 10
-    private let holdDownSec: Int64 = 30 * 60    // min time on a fallback before fail-back attempt
-    private let failbackGraceSec: Int64 = 45    // verify primary handshake within this window
+    private let holdDownSec: Int64 = 30 * 60
+    private let maxFailbackAttemptsPerEpisode = 2
 
     private var primaryConfig = ""
     private var fallbacks: [String] = []
     private var enabled = false
     private var startGeneration = 0
-    private var awaitingDDNS: Date?
 
-    // fail-over / fail-back state machine
+    // all mutable state below is confined to `queue` (start/stop sync onto it)
+    private var awaitingDDNSMono: UInt64?
     private var activeFallbackIndex: Int?       // nil = primary config is active
-    private var fallbackSince: Date?            // when the current fallback was applied
-    private var pendingFailbackSince: Date?     // primary applied, verifying handshake
+    private var fallbackSinceMono: UInt64?
+    private var pendingFailbackApplyWallTs: Int64?  // wall ts of the primary apply
+    private var pendingFailbackSinceMono: UInt64?
+    private var failbackAttemptsThisEpisode = 0
+    private var failbackDisarmed = false
+    private var nextFallbackIdx = 0             // in-memory cursor (review H-4)
+    private var consecutiveStaleTicks = 0
+    private var lastConfigChangeMono: UInt64 = 0 // start or last apply (never-handshook grace anchor)
+    private var lastRxTotal: Int64 = 0
+    private var lastRxChangeMono: UInt64 = 0
+    private var lastRecoveryAttemptMono: UInt64 = 0
 
-    // repeated-event write throttle (avoid defaults/NSLog spam every 10s tick)
+    // repeated-event write throttle
     private var lastEvent = ""
-    private var lastEventTime: Date?
+    private var lastEventMono: UInt64 = 0
+
+    private static func mono() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+    private static func monoSec(_ ns: UInt64) -> Int64 { Int64(ns / 1_000_000_000) }
+
+    // MARK: start/stop (queue-confined; review H-9)
 
     func start(primaryConfig: String, fallbackConfigs: [String], enabled: Bool) {
-        stop()
+        queue.sync { self._start(primaryConfig: primaryConfig, fallbackConfigs: fallbackConfigs, enabled: enabled) }
+    }
+
+    private func _start(primaryConfig: String, fallbackConfigs: [String], enabled: Bool) {
+        _stop()
+        // review SW-10: a nil app-group suite must fail CLOSED and visibly,
+        // not silently no-op every safety control.
+        guard defaults != nil else {
+            NSLog("TunBridge failover: app-group suite unavailable — fail-over DISABLED (provisioning error)")
+            self.enabled = false
+            return
+        }
         self.primaryConfig = primaryConfig
         fallbacks = fallbackConfigs
         self.enabled = enabled && !fallbackConfigs.isEmpty
         startGeneration = defaults?.integer(forKey: "failoverGeneration") ?? 0
-        defaults?.set(0, forKey: "failoverIndex")
-        awaitingDDNS = nil
+        awaitingDDNSMono = nil
         activeFallbackIndex = nil
-        fallbackSince = nil
-        pendingFailbackSince = nil
+        fallbackSinceMono = nil
+        pendingFailbackApplyWallTs = nil
+        pendingFailbackSinceMono = nil
+        failbackAttemptsThisEpisode = 0
+        failbackDisarmed = false
+        nextFallbackIdx = 0
+        consecutiveStaleTicks = 0
+        lastConfigChangeMono = Self.mono()
+        lastRxTotal = 0
+        lastRxChangeMono = Self.mono()
         guard self.enabled else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + .seconds(Int(tickSec)), repeating: .seconds(Int(tickSec)))
@@ -79,149 +124,276 @@ final class FailoverCoordinator {
     }
 
     func stop() {
+        queue.sync { self._stop() }
+    }
+
+    private func _stop() {
         timer?.cancel()
         timer = nil
-        awaitingDDNS = nil
-        pendingFailbackSince = nil
+        enabled = false
+        awaitingDDNSMono = nil
+        activeFallbackIndex = nil
+        fallbackSinceMono = nil
+        pendingFailbackApplyWallTs = nil
+        pendingFailbackSinceMono = nil
+        failbackAttemptsThisEpisode = 0
+        failbackDisarmed = false
+        nextFallbackIdx = 0
+        consecutiveStaleTicks = 0
     }
+
+    // MARK: tick
 
     private func tick() {
         guard enabled else { return }
-        // user action since we started? abort any pending switch
+        let nowMono = Self.mono()
+        let nowWall = Int64(Date().timeIntervalSince1970)
+
+        // User action since start? Cancel in-flight work and RE-ARM (review H-10/F-05).
         let gen = defaults?.integer(forKey: "failoverGeneration") ?? 0
-        guard gen == startGeneration else { hold("cancelled: user action"); return }
+        if gen != startGeneration {
+            awaitingDDNSMono = nil
+            pendingFailbackApplyWallTs = nil
+            pendingFailbackSinceMono = nil
+            startGeneration = gen
+            write("user action: in-flight switch cancelled, fail-over re-armed")
+            return
+        }
 
         let raw = MobileStatusJSON()
         guard let data = raw.data(using: .utf8),
-              let status = try? JSONDecoder().decode(TunnelStatus.self, from: data),
-              status.running, !status.peers.isEmpty else { return }
+              let status = try? JSONDecoder().decode(TunnelStatus.self, from: data) else {
+            write("engine fault: status unreadable")
+            return
+        }
 
-        let worst = status.peers.map { $0.handshakeAgeSec }.max() ?? -1
-        let stale = worst < 0 || worst > staleThresholdSec
-        let now = Int64(Date().timeIntervalSince1970)
+        // Engine fault handling (review H-11/SW-9/F-06): never silently return.
+        if !status.running || status.error != nil || status.peers.isEmpty {
+            handleEngineFault(status, nowMono)
+            return
+        }
 
+        // rx-progress tracking (proof of life overrides handshake age)
+        let rxTotal = status.peers.reduce(Int64(0)) { $0 + $1.rxBytes }
+        if rxTotal != lastRxTotal {
+            lastRxTotal = rxTotal
+            lastRxChangeMono = nowMono
+        }
+        let rxFresh = Self.monoSec(nowMono - lastRxChangeMono) <= rxProgressWindowSec
+
+        // Per-peer staleness, any-peer semantics (review: max() masked never-handshook peers).
+        // A peer is stale if its handshake is older than the rekey-aware threshold,
+        // or it never handshook and the post-start/switch grace has elapsed.
+        let sinceConfigChange = Self.monoSec(nowMono - lastConfigChangeMono)
+        let anyPeerStale = status.peers.contains { p in
+            if p.lastHandshakeTimeSec <= 0 {
+                return sinceConfigChange > neverHandshookGraceSec
+            }
+            return p.handshakeAgeSec > staleThresholdSec
+        }
+        // rx progress within the window is proof of life: not stale.
+        let staleNow = anyPeerStale && !rxFresh
+
+        if staleNow {
+            consecutiveStaleTicks += 1
+        } else {
+            consecutiveStaleTicks = 0
+            awaitingDDNSMono = nil
+        }
+        let stale = consecutiveStaleTicks >= sustainedStaleTicksRequired
+
+        // Budget: shared pool, wall-clock window with negative-delta clamping.
         var switches = (defaults?.array(forKey: "failoverSwitchTimes") as? [Int64]) ?? []
-        switches = switches.filter { now - $0 <= windowSec }
+        switches = switches.filter { max(0, nowWall - $0) <= windowSec }
         defaults?.set(switches, forKey: "failoverSwitchTimes")
         let budgetLeft = switches.count < maxSwitchesPerWindow
         func spend() {
-            switches.append(now)
+            switches.append(nowWall)
             defaults?.set(switches, forKey: "failoverSwitchTimes")
         }
 
-        // STATE: verifying a fail-back attempt (primary config applied)
-        if let pending = pendingFailbackSince {
-            guard Int64(Date().timeIntervalSince(pending)) >= failbackGraceSec else { return }
-            pendingFailbackSince = nil
-            if !stale {
+        // STATE: verifying a fail-back attempt (primary applied, awaiting handshake).
+        if let applyTs = pendingFailbackApplyWallTs, let sinceMono = pendingFailbackSinceMono {
+            // Success latches on ANY peer handshaking at/after the apply instant
+            // (review H-1: age-at-check sampling could never confirm).
+            let handshookAfterApply = status.peers.contains { $0.lastHandshakeTimeSec >= applyTs && $0.lastHandshakeTimeSec > 0 }
+            if handshookAfterApply {
+                pendingFailbackApplyWallTs = nil
+                pendingFailbackSinceMono = nil
                 activeFallbackIndex = nil
-                fallbackSince = nil
-                write("fail-back complete: primary healthy again")
-            } else {
-                // primary still down: return to the fallback we came from
-                let idx = activeFallbackIndex ?? 0
-                var err: NSError?
-                let ok = MobileApplyConfig(fallbacks[idx], &err)
-                fallbackSince = Date()
-                if ok {
-                    write("fail-back failed: primary still down; returned to fallback \(idx + 1)")
+                fallbackSinceMono = nil
+                nextFallbackIdx = 0
+                failbackAttemptsThisEpisode = 0
+                lastConfigChangeMono = nowMono
+                consecutiveStaleTicks = 0
+                spend() // confirmed switch: shared budget charge
+                write("fail-back complete: primary handshake confirmed after apply")
+                return
+            }
+            if Self.monoSec(nowMono - sinceMono) < failbackGraceSec {
+                return // still inside the verification window
+            }
+            // Grace expired without a post-apply handshake: revert to the fallback.
+            pendingFailbackApplyWallTs = nil
+            pendingFailbackSinceMono = nil
+            let idx = activeFallbackIndex ?? 0
+            var err: NSError?
+            let ok = MobileApplyConfig(fallbacks[idx], &err)
+            lastConfigChangeMono = nowMono
+            consecutiveStaleTicks = 0
+            if ok {
+                fallbackSinceMono = nowMono
+                failbackAttemptsThisEpisode += 1
+                if failbackAttemptsThisEpisode >= maxFailbackAttemptsPerEpisode {
+                    // Retry cap (review H-5): disarm fail-back for this episode so
+                    // a dead primary cannot drain the shared budget forever.
+                    failbackDisarmed = true
+                    write("fail-back failed twice: disarmed until next fail-over or restart (primary still down)")
                 } else {
-                    hold("fail-back failed and return to fallback \(idx + 1) failed: \(err?.localizedDescription ?? "unknown")")
+                    write("fail-back failed: primary still down; returned to fallback \(idx + 1), retry after hold-down")
                 }
+            } else {
+                // Revert apply failed: the engine still runs the primary config
+                // (curConfig). Model reality instead of diverging (review H-12).
+                activeFallbackIndex = nil
+                fallbackSinceMono = nil
+                write("fail-back revert apply failed: engine still on primary; re-evaluating as on-primary")
             }
             return
         }
 
-        // STATE: on primary — fail forward if unhealthy
+        // STATE: on primary — fail forward if unhealthy.
         if activeFallbackIndex == nil {
-            guard stale else { awaitingDDNS = nil; return }
+            guard stale else { return }
             guard budgetLeft else { hold("budget exhausted"); return }
-            if awaitingDDNS == nil {
+            if awaitingDDNSMono == nil {
                 var err: NSError?
-                let ok = MobileRefreshEndpoint(&err)
-                awaitingDDNS = Date()
-                write("ddns refresh attempted (ok=\(ok)) \(err?.localizedDescription ?? "")")
+                _ = MobileRefreshEndpoint(&err)
+                awaitingDDNSMono = nowMono
+                write("ddns refresh attempted before fail-over")
                 return
             }
-            if let since = awaitingDDNS, Int64(Date().timeIntervalSince(since)) < ddnsGraceSec {
-                return
-            }
-            awaitingDDNS = nil
-            let idx = defaults?.integer(forKey: "failoverIndex") ?? 0
+            if Self.monoSec(nowMono - awaitingDDNSMono!) < ddnsGraceSec { return }
+            awaitingDDNSMono = nil
+            let idx = nextFallbackIdx
             guard idx < fallbacks.count else { hold("no candidates left"); return }
             var err: NSError?
             let ok = MobileApplyConfig(fallbacks[idx], &err)
-            defaults?.set(idx + 1, forKey: "failoverIndex")
             if ok {
-                spend()
+                spend() // confirmed switch
                 activeFallbackIndex = idx
-                fallbackSince = Date()
-                write("switched to fallback \(idx + 1) at \(Date())")
+                fallbackSinceMono = nowMono
+                nextFallbackIdx = idx + 1
+                failbackAttemptsThisEpisode = 0
+                failbackDisarmed = false
+                lastConfigChangeMono = nowMono
+                consecutiveStaleTicks = 0
+                write("switched to fallback \(idx + 1)")
             } else {
-                hold("apply failed for fallback \(idx + 1): \(err?.localizedDescription ?? "unknown")")
+                // Failed apply does NOT advance the cursor and does NOT spend (review F-12/H-4).
+                hold("apply failed for fallback \(idx + 1)")
             }
             return
         }
 
-        // STATE: on a fallback
+        // STATE: on a fallback.
         let idx = activeFallbackIndex!
         if stale {
-            // current fallback unhealthy: DDNS refresh, then fail FORWARD
             guard budgetLeft else { hold("budget exhausted"); return }
-            if awaitingDDNS == nil {
+            if awaitingDDNSMono == nil {
                 var err: NSError?
-                let ok = MobileRefreshEndpoint(&err)
-                awaitingDDNS = Date()
-                write("ddns refresh attempted on fallback \(idx + 1) (ok=\(ok)) \(err?.localizedDescription ?? "")")
+                _ = MobileRefreshEndpoint(&err)
+                awaitingDDNSMono = nowMono
+                write("ddns refresh attempted on fallback \(idx + 1)")
                 return
             }
-            if let since = awaitingDDNS, Int64(Date().timeIntervalSince(since)) < ddnsGraceSec {
-                return
-            }
-            awaitingDDNS = nil
+            if Self.monoSec(nowMono - awaitingDDNSMono!) < ddnsGraceSec { return }
+            awaitingDDNSMono = nil
             let next = idx + 1
             guard next < fallbacks.count else { hold("no candidates left"); return }
             var err: NSError?
             let ok = MobileApplyConfig(fallbacks[next], &err)
-            defaults?.set(next + 1, forKey: "failoverIndex")
             if ok {
                 spend()
                 activeFallbackIndex = next
-                fallbackSince = Date()
+                fallbackSinceMono = nowMono
+                nextFallbackIdx = next + 1
+                lastConfigChangeMono = nowMono
+                consecutiveStaleTicks = 0
                 write("fallback \(idx + 1) unhealthy; switched to fallback \(next + 1)")
             } else {
-                hold("apply failed for fallback \(next + 1): \(err?.localizedDescription ?? "unknown")")
+                hold("apply failed for fallback \(next + 1)")
             }
             return
         }
-        awaitingDDNS = nil
+        awaitingDDNSMono = nil
 
-        // healthy on fallback — consider fail-back after the hold-down
-        guard let since = fallbackSince,
-              Int64(Date().timeIntervalSince(since)) >= holdDownSec else { return }
-        guard budgetLeft else { return } // stay on fallback until budget recovers
+        // Healthy on fallback — consider fail-back after the hold-down.
+        guard !failbackDisarmed,
+              let since = fallbackSinceMono,
+              Self.monoSec(nowMono - since) >= holdDownSec,
+              budgetLeft else { return }
         var err: NSError?
         let ok = MobileApplyConfig(primaryConfig, &err)
+        lastConfigChangeMono = nowMono
+        consecutiveStaleTicks = 0
         if ok {
-            spend()
-            pendingFailbackSince = Date()
-            write("fail-back attempt: primary config applied, verifying handshake")
+            // Attempt itself is NOT charged; only a confirmed fail-back spends.
+            pendingFailbackApplyWallTs = nowWall
+            pendingFailbackSinceMono = nowMono
+            write("fail-back attempt: primary applied, verifying post-apply handshake")
         } else {
-            fallbackSince = Date() // retry only after another full hold-down
-            write("fail-back apply failed: \(err?.localizedDescription ?? "unknown"); retrying after hold-down")
+            // Apply failed: engine untouched (Go validates before IpcSet). Retry
+            // after another hold-down; attempts cap still applies via the verify path.
+            fallbackSinceMono = nowMono
+            failbackAttemptsThisEpisode += 1
+            if failbackAttemptsThisEpisode >= maxFailbackAttemptsPerEpisode {
+                failbackDisarmed = true
+                write("fail-back apply failed twice: disarmed until next fail-over or restart")
+            } else {
+                write("fail-back apply failed: retrying after hold-down")
+            }
         }
     }
+
+    // MARK: engine fault (review H-11)
+
+    private func handleEngineFault(_ status: TunnelStatus, _ nowMono: UInt64) {
+        if !status.running {
+            // dev == nil: IPC cannot recover this; the app must restart the tunnel.
+            write("engine not running: restart the tunnel from the app")
+            return
+        }
+        // Running but the dump is unusable (IpcGet error / no peers): attempt a
+        // bounded recovery by re-applying the config we believe is active.
+        write("engine fault: status dump unusable; attempting config re-apply")
+        guard Self.monoSec(nowMono - lastRecoveryAttemptMono) >= 60 else { return }
+        lastRecoveryAttemptMono = nowMono
+        let config = activeFallbackIndex.map { fallbacks[$0] } ?? primaryConfig
+        var err: NSError?
+        let ok = MobileApplyConfig(config, &err)
+        lastConfigChangeMono = nowMono
+        consecutiveStaleTicks = 0
+        if ok {
+            write("engine fault recovery: config re-applied")
+        } else {
+            write("engine fault recovery failed: restart the tunnel from the app")
+        }
+    }
+
+    // MARK: events (fixed categories only — review H-13/SW-5: never persist raw error text)
 
     private func hold(_ reason: String) {
         write("HOLD: \(reason)")
     }
 
     private func write(_ event: String) {
-        if event == lastEvent, let t = lastEventTime, Date().timeIntervalSince(t) < 300 {
+        let nowMono = Self.mono()
+        if event == lastEvent && Self.monoSec(nowMono - lastEventMono) < 300 {
             return
         }
         lastEvent = event
-        lastEventTime = Date()
+        lastEventMono = nowMono
         defaults?.set(event, forKey: "lastFailoverEvent")
         defaults?.set(Date().timeIntervalSince1970, forKey: "lastFailoverEventTime")
         NSLog("TunBridge failover: %@", event)

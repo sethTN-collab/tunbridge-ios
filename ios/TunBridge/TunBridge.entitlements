@@ -4,5 +4,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array><string>group.com.sethtn.tunbridge</string></array>
+	<key>keychain-access-groups</key>
+	<array><string>$(AppIdentifierPrefix)group.com.sethtn.tunbridge</string></array>
 </dict>
 </plist>

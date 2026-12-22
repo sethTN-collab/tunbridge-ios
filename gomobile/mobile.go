@@ -1,9 +1,10 @@
-// Package mobile exposes the wgtunnel (Amnezia)WG engine to iOS via gomobile bind.
+// Package mobile exposes the wgtunnel (Amnezia)WG engine to iOS/macOS via gomobile bind.
 // Pattern follows wireguard-apple's wireguard-go-bridge: the NEPacketTunnelProvider
 // hands us the utun fd, we create the device from it and apply the config via IPC.
 //
 // Fail-over and DDNS recovery are driven from Swift (TunBridge app) using:
-//   - StatusJSON()      — per-peer endpoint + handshake age + counters
+//   - StatusJSON()      — per-peer endpoint + absolute handshake time + counters
+//   - ConfigInfoJSON()  — parsed interface address/DNS/MTU/peers/allowedIPs for NE settings
 //   - RefreshEndpoint() — re-resolve peer hostnames (DDNS recovery) and IPC-set
 //   - ApplyConfig()     — swap to a different tunnel config via IPC set, WITHOUT
 //                         tearing down the utun interface (no stop/start gap)
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/device"
@@ -28,25 +30,55 @@ import (
 )
 
 var (
-	mu        sync.Mutex
-	dev       *device.Device
-	tunDev    tun.Device
-	curConfig string // raw config of the running tunnel, for RefreshEndpoint
+	mu          sync.Mutex
+	dev         *device.Device
+	tunDev      tun.Device
+	tunFile     *os.File // keep the dup'd fd alive; never let the GC finalizer close it
+	curConfig   string   // raw config of the running tunnel, for RefreshEndpoint
+	lastResolved = map[string]string{} // hostname -> last known good IP (DDNS cache)
 )
 
 // PeerStatus is one peer's health, as reported in StatusJSON.
 type PeerStatus struct {
-	Endpoint        string `json:"endpoint"`
-	HandshakeAgeSec int64  `json:"handshakeAgeSec"` // -1 = never handshook
-	RxBytes         int64  `json:"rxBytes"`
-	TxBytes         int64  `json:"txBytes"`
+	Endpoint           string `json:"endpoint"`
+	HandshakeAgeSec    int64  `json:"handshakeAgeSec"`    // -1 = never handshook
+	LastHandshakeTimeSec int64 `json:"lastHandshakeTimeSec"` // absolute unix ts; 0 = never
+	RxBytes            int64  `json:"rxBytes"`
+	TxBytes            int64  `json:"txBytes"`
 }
 
 // Status is the JSON returned by StatusJSON.
 type Status struct {
 	Running bool         `json:"running"`
 	Name    string       `json:"name,omitempty"`
+	Error   string       `json:"error,omitempty"` // set when the dump is unusable
 	Peers   []PeerStatus `json:"peers"`
+}
+
+// PeerInfo is one peer's static config data, as returned by ConfigInfoJSON.
+type PeerInfo struct {
+	Endpoint   string   `json:"endpoint"`
+	AllowedIPs []string `json:"allowedIPs"`
+}
+
+// ConfigInfo is the parsed interface/peer data Swift needs to build
+// NEPacketTunnelNetworkSettings (review finding H-2/H-3: addressing, routes,
+// DNS and MTU must come from the config, never hardcoded).
+type ConfigInfo struct {
+	Address []string   `json:"address"`
+	DNS     []string   `json:"dns"`
+	MTU     int        `json:"mtu"`
+	Peers   []PeerInfo `json:"peers"`
+}
+
+// usableIP reports whether a resolver answer is safe to use as a tunnel
+// endpoint (review finding H-15: reject unspecified/loopback/link-local/
+// multicast answers from a possibly-hostile resolver).
+func usableIP(ip net.IP) bool {
+	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return false
+	}
+	return true
 }
 
 // resolveEndpoints re-resolves every peer endpoint hostname in place (DDNS).
@@ -54,9 +86,18 @@ type Status struct {
 // IP literals (netip.ParseAddrPort — verified in amneziawg-go conn/bind_std.go
 // and wgtunnel backend/bind), so resolution MUST happen here before any
 // IpcSet; otherwise a config with a hostname endpoint is rejected outright.
-// Returns changed=true if any endpoint string was rewritten.
+//
+// Hardening (review findings H-8/H-15, GO-1/GO-4, large4 F7/F8/F12):
+//   - 3s timeout per lookup (a hung resolver must not wedge StopTunnel/StatusJSON)
+//   - every answer is validated; the first usable one wins (tries all, not addrs[0])
+//   - last-known-good IPs are cached per hostname and used when a lookup fails
+//   - changed-detection compares against the cache, not the raw hostname string
+//
+// Returns changed=true if any endpoint string was rewritten. Returns an error
+// only when a hostname cannot be resolved AND has no cached last-known-good.
 func resolveEndpoints(dc *wireproxyawg.DeviceConfig) (bool, error) {
 	changed := false
+	var firstErr error
 	for i := range dc.Peers {
 		p := &dc.Peers[i]
 		if p.Endpoint == nil || *p.Endpoint == "" {
@@ -64,26 +105,92 @@ func resolveEndpoints(dc *wireproxyawg.DeviceConfig) (bool, error) {
 		}
 		host, port, err := net.SplitHostPort(*p.Endpoint)
 		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("malformed endpoint (missing port)")
+			}
 			continue
 		}
 		if net.ParseIP(host) != nil {
 			continue // IP literal, nothing to resolve
 		}
-		addrs, err := net.DefaultResolver.LookupIPAddr(context.Background(), host)
-		if err != nil || len(addrs) == 0 {
-			return changed, fmt.Errorf("resolve %s: %w", host, err)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		cancel()
+		var chosen string
+		if err == nil {
+			for _, a := range addrs {
+				if usableIP(a.IP) {
+					chosen = a.IP.String()
+					break
+				}
+			}
 		}
-		newEndpoint := net.JoinHostPort(addrs[0].IP.String(), port)
+		if chosen == "" {
+			// Lookup failed or returned only unusable answers: fall back to the
+			// last known good IP for this host, if we have one.
+			if cached, ok := lastResolved[host]; ok {
+				chosen = cached
+			} else {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("resolve failed and no cached IP")
+				}
+				continue
+			}
+		} else {
+			lastResolved[host] = chosen
+		}
+		newEndpoint := net.JoinHostPort(chosen, port)
 		if newEndpoint != *p.Endpoint {
 			*p.Endpoint = newEndpoint
 			changed = true
 		}
 	}
-	return changed, nil
+	return changed, firstErr
+}
+
+// ConfigInfoJSON parses a config and returns the interface/peer data Swift
+// needs to build NEPacketTunnelNetworkSettings. Endpoints are resolved with
+// the same hardened resolver path as StartTunnel/ApplyConfig. Never fails
+// hard on resolution: unresolvable peers are reported with their raw endpoint
+// so the caller can decide; parse errors ARE returned as an error JSON field.
+func ConfigInfoJSON(config string) string {
+	mu.Lock()
+	defer mu.Unlock()
+	info := ConfigInfo{Address: []string{}, DNS: []string{}, Peers: []PeerInfo{}}
+	conf, err := wireproxyawg.ParseConfigString(config)
+	if err != nil {
+		b, _ := json.Marshal(map[string]string{"error": "parse config failed"})
+		return string(b)
+	}
+	_, _ = resolveEndpoints(conf.Device) // best-effort; cache warms here too
+	for _, a := range conf.Device.Address {
+		info.Address = append(info.Address, a.String())
+	}
+	for _, d := range conf.Device.DNS {
+		info.DNS = append(info.DNS, d.String())
+	}
+	info.MTU = conf.Device.MTU
+	if info.MTU == 0 {
+		info.MTU = 1420
+	}
+	for _, p := range conf.Device.Peers {
+		pi := PeerInfo{AllowedIPs: []string{}}
+		if p.Endpoint != nil {
+			pi.Endpoint = *p.Endpoint
+		}
+		for _, ip := range p.AllowedIPs {
+			pi.AllowedIPs = append(pi.AllowedIPs, ip.String())
+		}
+		info.Peers = append(info.Peers, pi)
+	}
+	b, _ := json.Marshal(info)
+	return string(b)
 }
 
 // StartTunnel parses a WireGuard/AmneziaWG config and starts the tunnel on the utun
 // file descriptor supplied by NEPacketTunnelProvider (tunFd is the raw fd number).
+// The fd is dup'd first (review finding F-11/F-15): the extension owns the
+// original, Go owns the copy, and no error path can close the extension's fd.
 func StartTunnel(config string, tunFd int) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -101,9 +208,15 @@ func StartTunnel(config string, tunFd int) error {
 	if mtu == 0 {
 		mtu = 1420
 	}
-	// iOS: the extension owns the utun; wrap the fd it passed us.
-	t, err := tun.CreateTUNFromFile(os.NewFile(uintptr(tunFd), "utun"), mtu)
+	fdDup, err := syscall.Dup(tunFd)
 	if err != nil {
+		return fmt.Errorf("dup tun fd: %w", err)
+	}
+	tunFile = os.NewFile(uintptr(fdDup), "utun")
+	t, err := tun.CreateTUNFromFile(tunFile, mtu)
+	if err != nil {
+		tunFile.Close()
+		tunFile = nil
 		return fmt.Errorf("create tun from fd: %w", err)
 	}
 	logger := log.WithTag("TunBridgeMobile").DeviceLogger()
@@ -137,6 +250,10 @@ func StopTunnel() {
 	dev.Close()
 	dev = nil
 	tunDev = nil
+	if tunFile != nil {
+		tunFile.Close()
+		tunFile = nil
+	}
 	curConfig = ""
 }
 
@@ -147,8 +264,9 @@ func StopTunnel() {
 // server fleet). Hostname endpoints are re-resolved at apply time (DDNS
 // recovery on every switch, incl. fail-back to the primary). Peers are fully
 // replaced (replace_peers=true) so a config with different peer keys swaps
-// cleanly instead of accumulating peers. Returns an error if no tunnel is
-// running or the config is bad.
+// cleanly instead of accumulating peers. Resolution is validated BEFORE the
+// IpcSet, so a failed resolve leaves the running config untouched. Returns an
+// error if no tunnel is running or the config is bad.
 func ApplyConfig(config string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -175,8 +293,9 @@ func ApplyConfig(config string) error {
 
 // RefreshEndpoint re-resolves every peer endpoint hostname (DDNS recovery) and
 // IPC-sets the updated endpoints. No-op for peers whose endpoint is an IP
-// literal. Returns an error if any hostname fails to resolve; the caller
-// decides whether that means "server down" or "DNS hijacked".
+// literal or whose resolved IP is unchanged (compared against the last-known-
+// good cache, not the raw hostname string). On resolution failure the running
+// config is left untouched (abort before IpcSet).
 func RefreshEndpoint() error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -205,8 +324,11 @@ func RefreshEndpoint() error {
 }
 
 // StatusJSON returns a small JSON status document for the app UI and the
-// fail-over coordinator: running state plus per-peer endpoint, handshake age
-// and byte counters, parsed from the device's uapi dump.
+// fail-over coordinator: running state plus per-peer endpoint, ABSOLUTE
+// last-handshake time (so Swift can verify a handshake happened AFTER a
+// config apply — review finding H-1), handshake age and byte counters.
+// An unusable dump (IpcGet error or zero peers on a running device) is
+// reported via the error field so Swift treats it as a fault, not as healthy.
 func StatusJSON() string {
 	mu.Lock()
 	defer mu.Unlock()
@@ -220,6 +342,7 @@ func StatusJSON() string {
 	}
 	dump, err := dev.IpcGet()
 	if err != nil {
+		st.Error = "ipc get failed"
 		b, _ := json.Marshal(st)
 		return string(b)
 	}
@@ -240,6 +363,7 @@ func StatusJSON() string {
 			cur.Endpoint = strings.TrimPrefix(line, "endpoint=")
 		case cur != nil && strings.HasPrefix(line, "last_handshake_time_sec="):
 			if ts, err := strconv.ParseInt(strings.TrimPrefix(line, "last_handshake_time_sec="), 10, 64); err == nil && ts > 0 {
+				cur.LastHandshakeTimeSec = ts
 				cur.HandshakeAgeSec = now - ts
 			}
 		case cur != nil && strings.HasPrefix(line, "rx_bytes="):
@@ -247,6 +371,9 @@ func StatusJSON() string {
 		case cur != nil && strings.HasPrefix(line, "tx_bytes="):
 			cur.TxBytes, _ = strconv.ParseInt(strings.TrimPrefix(line, "tx_bytes="), 10, 64)
 		}
+	}
+	if len(st.Peers) == 0 {
+		st.Error = "no peers in status dump"
 	}
 	b, _ := json.Marshal(st)
 	return string(b)

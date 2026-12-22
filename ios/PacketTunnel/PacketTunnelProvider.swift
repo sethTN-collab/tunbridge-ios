@@ -19,6 +19,74 @@ private let MAX_KCTL_NAME = 96
 // ioctl is variadic and unavailable in Swift; shim it
 @_silgen_name("ioctl") private func ioctlShim(_ fd: Int32, _ request: UInt, _ arg: UnsafeMutableRawPointer?) -> Int32
 
+// Config data parsed from the Go layer (MobileConfigInfoJSON): resolved peer
+// endpoints + allowedIPs. Interface Address/DNS/MTU are parsed from the raw
+// config text in Swift (Go's netip.Addr loses the prefix length).
+private struct PeerInfo: Decodable {
+    let endpoint: String
+    let allowedIPs: [String]
+}
+private struct ConfigInfo: Decodable {
+    let address: [String]
+    let dns: [String]
+    let mtu: Int
+    let peers: [PeerInfo]
+}
+
+private struct InterfaceConfig {
+    var addresses: [String] = [] // with prefix, e.g. "10.0.0.2/24"
+    var dns: [String] = []
+    var mtu: Int = 1420
+}
+
+private func parseInterface(_ config: String) -> InterfaceConfig {
+    var result = InterfaceConfig()
+    var inInterface = false
+    for rawLine in config.split(separator: "\n") {
+        let line = rawLine.trimmingCharacters(in: .whitespaces)
+        if line.hasPrefix("[") {
+            inInterface = line.lowercased() == "[interface]"
+            continue
+        }
+        guard inInterface, let eq = line.firstIndex(of: "=") else { continue }
+        let key = line[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
+        let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+        switch key {
+        case "address":
+            result.addresses = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        case "dns":
+            result.dns = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        case "mtu":
+            result.mtu = Int(value) ?? 1420
+        default:
+            break
+        }
+    }
+    return result
+}
+
+private func v4Mask(prefixLength: Int) -> String {
+    let clamped = max(0, min(32, prefixLength))
+    let mask = clamped == 0 ? UInt32(0) : UInt32.max << (32 - clamped)
+    return "\((mask >> 24) & 0xff).\((mask >> 16) & 0xff).\((mask >> 8) & 0xff).\(mask & 0xff)"
+}
+
+private func splitV4(_ cidr: String) -> (String, String)? {
+    let parts = cidr.split(separator: "/")
+    let addr = String(parts[0])
+    let prefix = parts.count > 1 ? Int(parts[1]) ?? 24 : 32
+    guard addr.contains(".") else { return nil }
+    return (addr, v4Mask(prefix: prefix))
+}
+
+private func splitV6(_ cidr: String) -> (String, Int)? {
+    let parts = cidr.split(separator: "/")
+    let addr = String(parts[0])
+    let prefix = parts.count > 1 ? Int(parts[1]) ?? 128 : 128
+    guard addr.contains(":") else { return nil }
+    return (addr, prefix)
+}
+
 class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // The public API does not expose the utun fd; find it by scanning open fds for the
@@ -47,29 +115,119 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         return nil
     }
 
+    private func fail(_ code: Int, _ message: String, _ completionHandler: @escaping (Error?) -> Void) {
+        // Review C-1/PT-1/F-01: NEVER report success on a failed start. A real
+        // error makes NetworkExtension tear the tunnel down and show failure.
+        completionHandler(NSError(domain: "TunBridge.PacketTunnel", code: code,
+                                  userInfo: [NSLocalizedDescriptionKey: message]))
+    }
+
+    /// Builds NE network settings entirely from the config (review H-2/H-3:
+    /// routes, IPv6, DNS, addressing and MTU must come from the config).
+    private func buildSettings(_ config: String) -> NEPacketTunnelNetworkSettings? {
+        let iface = parseInterface(config)
+        guard let data = MobileConfigInfoJSON(config).data(using: .utf8),
+              let info = try? JSONDecoder().decode(ConfigInfo.self, from: data) else {
+            return nil
+        }
+        let remote = info.peers.first?.endpoint ?? "127.0.0.1"
+        let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: remote)
+        settings.mtu = NSNumber(value: iface.mtu)
+
+        // IPv4 addressing from the config's [Interface] Address.
+        let v4Addrs = iface.addresses.filter { $0.contains(".") }
+        if let first = v4Addrs.first, let (addr, mask) = splitV4(first) {
+            settings.ipv4Settings = NEIPv4Settings(addresses: [addr], subnetMasks: [mask])
+        }
+
+        // Routes from the peers' AllowedIPs; default to full capture if absent.
+        var v4Routes: [NEIPv4Route] = []
+        var v6Routes: [NEIPv6Route] = []
+        for peer in info.peers {
+            for ip in peer.allowedIPs {
+                if ip.contains(".") {
+                    if let (addr, mask) = splitV4(ip) {
+                        v4Routes.append(NEIPv4Route(destinationAddress: addr, subnetMask: mask))
+                    }
+                } else if let (addr, prefix) = splitV6(ip) {
+                    v6Routes.append(NEIPv6Route(destinationAddress: addr, networkPrefixLength: NSNumber(value: prefix)))
+                }
+            }
+        }
+        if v4Routes.isEmpty {
+            v4Routes = [NEIPv4Route(destinationAddress: "0.0.0.0", subnetMask: "0.0.0.0")]
+        }
+        settings.ipv4Settings?.includedRoutes = v4Routes
+
+        // IPv6: only when the config carries a v6 interface address (review H-2:
+        // no silent v6 bypass — either tunnel it or the config has no v6 at all).
+        let v6Addrs = iface.addresses.filter { $0.contains(":") }
+        if let first6 = v6Addrs.first, let (addr, prefix) = splitV6(first6) {
+            let s = NEIPv6Settings(addresses: [addr], networkPrefixLengths: [NSNumber(value: prefix)])
+            if v6Routes.isEmpty {
+                v6Routes = [NEIPv6Route(destinationAddress: "::", networkPrefixLength: 0)]
+            }
+            s.includedRoutes = v6Routes
+            settings.ipv6Settings = s
+        }
+
+        // DNS from the config; capture all queries into the tunnel.
+        if !iface.dns.isEmpty {
+            let dns = NEDNSSettings(servers: iface.dns)
+            dns.matchDomains = [""]
+            settings.dnsSettings = dns
+        }
+        return settings
+    }
+
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
-        guard let proto = protocolConfiguration as? NETunnelProviderProtocol,
-              let config = proto.providerConfiguration?["wgConfig"] as? String,
-              let fd = self.tunnelFileDescriptor else {
-            completionHandler(nil)
+        guard let proto = protocolConfiguration as? NETunnelProviderProtocol else {
+            fail(1, "provider configuration missing", completionHandler)
+            return
+        }
+        // Config lives in the Keychain (review H-13); providerConfiguration
+        // carries only a reference. Legacy inline keys are still honored.
+        let config: String
+        if let ref = proto.providerConfiguration?["configRef"] as? String,
+           let loaded = ConfigStore.load(ref) {
+            config = loaded
+        } else if let inline = proto.providerConfiguration?["wgConfig"] as? String, !inline.isEmpty {
+            config = inline
+        } else {
+            fail(2, "no tunnel config found (keychain ref or inline)", completionHandler)
+            return
+        }
+        guard let fd = self.tunnelFileDescriptor else {
+            fail(3, "utun file descriptor not found", completionHandler)
+            return
+        }
+        guard let settings = buildSettings(config) else {
+            fail(4, "could not build network settings from config", completionHandler)
             return
         }
         // gomobile exposes Go func StartTunnel as MobileStartTunnel(config, tunFd, &error) -> Bool
         var goErr: NSError?
         let ok = MobileStartTunnel(config, Int(fd), &goErr)
         if !ok {
-            completionHandler(goErr)
+            completionHandler(goErr ?? NSError(domain: "TunBridge.PacketTunnel", code: 5,
+                                               userInfo: [NSLocalizedDescriptionKey: "engine start failed"]))
             return
         }
-        let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "10.0.0.1")
-        settings.ipv4Settings = NEIPv4Settings(addresses: ["10.0.0.2"], subnetMasks: ["255.255.255.0"])
         setTunnelNetworkSettings(settings) { error in
-            if error == nil {
-                let fallbacks = (proto.providerConfiguration?["wgFallbackConfigs"] as? [String]) ?? []
-                let enabled = (proto.providerConfiguration?["failoverEnabled"] as? NSNumber)?.boolValue ?? false
-                FailoverCoordinator.shared.start(primaryConfig: config, fallbackConfigs: fallbacks, enabled: enabled)
+            if let error = error {
+                completionHandler(error)
+                return
             }
-            completionHandler(error)
+            let fallbacks: [String]
+            if let ref = proto.providerConfiguration?["fallbackRef"] as? String,
+               let loaded = ConfigStore.load(ref), !loaded.isEmpty {
+                fallbacks = [loaded]
+            } else {
+                fallbacks = (proto.providerConfiguration?["wgFallbackConfigs"] as? [String]) ?? []
+            }
+            let enabled = (proto.providerConfiguration?["failoverEnabled"] as? NSNumber)?.boolValue ?? false
+            FailoverCoordinator.shared.start(primaryConfig: config, fallbackConfigs: fallbacks, enabled: enabled)
+            completionHandler(nil)
         }
     }
 

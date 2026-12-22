@@ -1,17 +1,23 @@
 import Foundation
 import NetworkExtension
 
+/// iOS tunnel manager. Configs (private keys) live in the Keychain via
+/// ConfigStore (review H-13); providerConfiguration carries only references.
+/// Non-secret state (fail-over events, generation, budget) stays in the
+/// app-group UserDefaults.
 enum TunnelManager {
     static let suite = "group.com.sethtn.tunbridge"
     static let defaults = UserDefaults(suiteName: suite)
 
-    static func saveConfig(_ config: String) { defaults?.set(config, forKey: "wgConfig") }
-    static func loadConfig() -> String? { defaults?.string(forKey: "wgConfig") }
-    static func saveFailover(_ fallbackConfig: String, enabled: Bool) {
-        defaults?.set(fallbackConfig, forKey: "wgFallbackConfig")
+    @discardableResult
+    static func saveConfig(_ config: String) -> Bool { ConfigStore.save(config, forKey: ConfigStore.keyConfig) }
+    static func loadConfig() -> String? { ConfigStore.load(ConfigStore.keyConfig) }
+    @discardableResult
+    static func saveFailover(_ fallbackConfig: String, enabled: Bool) -> Bool {
         defaults?.set(enabled, forKey: "failoverEnabled")
+        return ConfigStore.save(fallbackConfig, forKey: ConfigStore.keyFallback)
     }
-    static func loadFallbackConfig() -> String { defaults?.string(forKey: "wgFallbackConfig") ?? "" }
+    static func loadFallbackConfig() -> String { ConfigStore.load(ConfigStore.keyFallback) ?? "" }
     static func loadFailoverEnabled() -> Bool { defaults?.bool(forKey: "failoverEnabled") ?? false }
     static func lastFailoverEvent() -> String { defaults?.string(forKey: "lastFailoverEvent") ?? "none" }
     static func bumpGeneration() {
@@ -25,10 +31,9 @@ enum TunnelManager {
         mgr.loadFromPreferences { _ in
             let proto = NETunnelProviderProtocol()
             proto.providerBundleIdentifier = "com.sethtn.tunbridge.PacketTunnel"
-            let fallback = loadFallbackConfig()
             proto.providerConfiguration = [
-                "wgConfig": loadConfig() ?? "",
-                "wgFallbackConfigs": fallback.isEmpty ? [] : [fallback],
+                "configRef": ConfigStore.keyConfig,
+                "fallbackRef": ConfigStore.keyFallback,
                 "failoverEnabled": NSNumber(value: loadFailoverEnabled()),
             ]
             mgr.protocolConfiguration = proto
