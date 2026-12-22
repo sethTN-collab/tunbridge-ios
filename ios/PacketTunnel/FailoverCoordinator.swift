@@ -69,8 +69,8 @@ final class FailoverCoordinator {
         let gen = defaults?.integer(forKey: "failoverGeneration") ?? 0
         guard gen == startGeneration else { hold("cancelled: user action"); return }
 
-        guard let raw = MobileStatusJSON(),
-              let data = raw.data(using: .utf8),
+        let raw = MobileStatusJSON()
+        guard let data = raw.data(using: .utf8),
               let status = try? JSONDecoder().decode(TunnelStatus.self, from: data),
               status.running, !status.peers.isEmpty else { return }
 
