@@ -56,7 +56,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         // gomobile exposes Go func StartTunnel as MobileStartTunnel(config, tunFd, &error) -> Bool
         var goErr: NSError?
-        let ok = MobileStartTunnel(config, fd, &goErr)
+        let ok = MobileStartTunnel(config, Int(fd), &goErr)
         if !ok {
             completionHandler(goErr)
             return
