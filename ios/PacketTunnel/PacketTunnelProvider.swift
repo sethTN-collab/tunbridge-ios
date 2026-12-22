@@ -67,7 +67,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             if error == nil {
                 let fallbacks = (proto.providerConfiguration?["wgFallbackConfigs"] as? [String]) ?? []
                 let enabled = (proto.providerConfiguration?["failoverEnabled"] as? NSNumber)?.boolValue ?? false
-                FailoverCoordinator.shared.start(fallbackConfigs: fallbacks, enabled: enabled)
+                FailoverCoordinator.shared.start(primaryConfig: config, fallbackConfigs: fallbacks, enabled: enabled)
             }
             completionHandler(error)
         }

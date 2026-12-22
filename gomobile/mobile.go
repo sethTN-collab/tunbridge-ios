@@ -49,6 +49,39 @@ type Status struct {
 	Peers   []PeerStatus `json:"peers"`
 }
 
+// resolveEndpoints re-resolves every peer endpoint hostname in place (DDNS).
+// IP literals are left untouched. The engine bind's ParseEndpoint only accepts
+// IP literals (netip.ParseAddrPort — verified in amneziawg-go conn/bind_std.go
+// and wgtunnel backend/bind), so resolution MUST happen here before any
+// IpcSet; otherwise a config with a hostname endpoint is rejected outright.
+// Returns changed=true if any endpoint string was rewritten.
+func resolveEndpoints(dc *wireproxyawg.DeviceConfig) (bool, error) {
+	changed := false
+	for i := range dc.Peers {
+		p := &dc.Peers[i]
+		if p.Endpoint == nil || *p.Endpoint == "" {
+			continue
+		}
+		host, port, err := net.SplitHostPort(*p.Endpoint)
+		if err != nil {
+			continue
+		}
+		if net.ParseIP(host) != nil {
+			continue // IP literal, nothing to resolve
+		}
+		addrs, err := net.DefaultResolver.LookupIPAddr(context.Background(), host)
+		if err != nil || len(addrs) == 0 {
+			return changed, fmt.Errorf("resolve %s: %w", host, err)
+		}
+		newEndpoint := net.JoinHostPort(addrs[0].IP.String(), port)
+		if newEndpoint != *p.Endpoint {
+			*p.Endpoint = newEndpoint
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
 // StartTunnel parses a WireGuard/AmneziaWG config and starts the tunnel on the utun
 // file descriptor supplied by NEPacketTunnelProvider (tunFd is the raw fd number).
 func StartTunnel(config string, tunFd int) error {
@@ -60,6 +93,9 @@ func StartTunnel(config string, tunFd int) error {
 	conf, err := wireproxyawg.ParseConfigString(config)
 	if err != nil {
 		return fmt.Errorf("parse config: %w", err)
+	}
+	if _, err := resolveEndpoints(conf.Device); err != nil {
+		return fmt.Errorf("resolve endpoints: %w", err)
 	}
 	mtu := conf.Device.MTU
 	if mtu == 0 {
@@ -108,7 +144,11 @@ func StopTunnel() {
 // The utun interface stays up the whole time (make-before-break): no stop/start
 // gap, so no plaintext window. Interface addressing is unchanged — fallbacks
 // must share the primary's interface addresses (typical for one provider's
-// server fleet). Returns an error if no tunnel is running or the config is bad.
+// server fleet). Hostname endpoints are re-resolved at apply time (DDNS
+// recovery on every switch, incl. fail-back to the primary). Peers are fully
+// replaced (replace_peers=true) so a config with different peer keys swaps
+// cleanly instead of accumulating peers. Returns an error if no tunnel is
+// running or the config is bad.
 func ApplyConfig(config string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -119,7 +159,10 @@ func ApplyConfig(config string) error {
 	if err != nil {
 		return fmt.Errorf("parse config: %w", err)
 	}
-	ipcRequest, err := wireproxyawg.CreateIPCRequest(conf.Device, false)
+	if _, err := resolveEndpoints(conf.Device); err != nil {
+		return fmt.Errorf("resolve endpoints: %w", err)
+	}
+	ipcRequest, err := wireproxyawg.CreateIPCRequest(conf.Device, true)
 	if err != nil {
 		return fmt.Errorf("create ipc request: %w", err)
 	}
@@ -144,28 +187,9 @@ func RefreshEndpoint() error {
 	if err != nil {
 		return fmt.Errorf("parse config: %w", err)
 	}
-	changed := false
-	for i := range conf.Device.Peers {
-		p := &conf.Device.Peers[i]
-		if p.Endpoint == nil || *p.Endpoint == "" {
-			continue
-		}
-		host, port, err := net.SplitHostPort(*p.Endpoint)
-		if err != nil {
-			continue
-		}
-		if ip := net.ParseIP(host); ip != nil {
-			continue // IP literal, nothing to re-resolve
-		}
-		addrs, err := net.DefaultResolver.LookupIPAddr(context.Background(), host)
-		if err != nil || len(addrs) == 0 {
-			return fmt.Errorf("resolve %s: %w", host, err)
-		}
-		newEndpoint := net.JoinHostPort(addrs[0].IP.String(), port)
-		if newEndpoint != *p.Endpoint {
-			*p.Endpoint = newEndpoint
-			changed = true
-		}
+	changed, err := resolveEndpoints(conf.Device)
+	if err != nil {
+		return err
 	}
 	if !changed {
 		return nil
