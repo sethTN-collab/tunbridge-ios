@@ -64,11 +64,17 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "10.0.0.1")
         settings.ipv4Settings = NEIPv4Settings(addresses: ["10.0.0.2"], subnetMasks: ["255.255.255.0"])
         setTunnelNetworkSettings(settings) { error in
+            if error == nil {
+                let fallbacks = (proto.providerConfiguration?["wgFallbackConfigs"] as? [String]) ?? []
+                let enabled = (proto.providerConfiguration?["failoverEnabled"] as? NSNumber)?.boolValue ?? false
+                FailoverCoordinator.shared.start(fallbackConfigs: fallbacks, enabled: enabled)
+            }
             completionHandler(error)
         }
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        FailoverCoordinator.shared.stop()
         MobileStopTunnel()
         completionHandler()
     }
