@@ -16,6 +16,8 @@ private struct sockaddr_ctl_t {
 private let AF_SYSTEM: UInt8 = 32
 private let CTLIOCGINFO: UInt = 0xC0644E03 // _IOWR('N', 3, struct ctl_info), 64-bit
 private let MAX_KCTL_NAME = 96
+// ioctl is variadic and unavailable in Swift; shim it
+@_silgen_name("ioctl") private func ioctlShim(_ fd: Int32, _ request: UInt, _ arg: UnsafeMutableRawPointer?) -> Int32
 
 class PacketTunnelProvider: NEPacketTunnelProvider {
 
@@ -36,7 +38,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             if ret != 0 || addr.sc_family != AF_SYSTEM { continue }
             if ctlId == 0 {
-                ret = ioctl(fd, CTLIOCGINFO, info.baseAddress)
+                ret = ioctlShim(fd, CTLIOCGINFO, info.baseAddress)
                 if ret != 0 { continue }
                 ctlId = info.load(as: UInt32.self)
             }
