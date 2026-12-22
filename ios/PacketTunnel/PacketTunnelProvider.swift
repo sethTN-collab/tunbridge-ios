@@ -54,10 +54,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler(nil)
             return
         }
-        // gomobile exposes Go func StartTunnel as MobileStartTunnel (package mobile)
-        let err = MobileStartTunnel(config, fd)
-        if err != nil {
-            completionHandler(err as NSError?)
+        // gomobile exposes Go func StartTunnel as MobileStartTunnel(config, tunFd, &error) -> Bool
+        var goErr: NSError?
+        let ok = MobileStartTunnel(config, fd, &goErr)
+        if !ok {
+            completionHandler(goErr)
             return
         }
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "10.0.0.1")
