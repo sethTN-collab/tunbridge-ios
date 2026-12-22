@@ -1,0 +1,4 @@
+ios/Frameworks/WgtunnelCore.xcframework/
+build/
+DerivedData/
+gomobile/go.sum
