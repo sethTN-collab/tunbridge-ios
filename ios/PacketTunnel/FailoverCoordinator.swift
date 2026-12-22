@@ -1,6 +1,6 @@
 import Foundation
 import NetworkExtension
-import WgtunnelCore
+import TunBridgeCore
 
 /// Swift-side DDNS recovery + fail-over for TunBridge (option B).
 ///
