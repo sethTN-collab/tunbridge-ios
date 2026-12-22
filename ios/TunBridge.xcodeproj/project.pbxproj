@@ -33,7 +33,7 @@
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "";
-			dstSubfolderSpec = 16;
+			dstSubfolderSpec = 13;
 			files = (
 				2A0000000000000000000007 /* PacketTunnel.appex in Embed App Extensions */,
 			);
