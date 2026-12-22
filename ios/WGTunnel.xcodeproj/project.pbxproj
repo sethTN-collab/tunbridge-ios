@@ -121,6 +121,7 @@
 				1A000000000000000000000A /* WgtunnelCore.xcframework */,
 			);
 			name = Frameworks;
+			path = Frameworks;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
