@@ -1,8 +1,31 @@
 import Foundation
 import NetworkExtension
+import Darwin
 import WgtunnelCore // gomobile framework (named from -o WgtunnelCore.xcframework)
 
 class PacketTunnelProvider: NEPacketTunnelProvider {
+
+    // The public API does not expose the utun fd; find it by scanning open fds for the
+    // utun control socket (same approach as wireguard-apple's WireGuardAdapter).
+    private var tunnelFileDescriptor: Int32? {
+        var ctlInfo = ctl_info()
+        withUnsafeMutablePointer(to: &ctlInfo.ctl_name) {
+            $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: $0.pointee)) {
+                _ = strcpy($0, "com.apple.net.utun_control")
+            }
+        }
+        for fd: Int32 in 0...1024 {
+            var addr = sockaddr_ctl()
+            var len = socklen_t(MemoryLayout<sockaddr_ctl>.size)
+            let ret = withUnsafeMutablePointer(to: &addr) { ptr in
+                getsockopt(fd, SYSPROTO_CONTROL, 2 /* CTLIOCGINFO */, ptr, &len)
+            }
+            if ret == 0 && addr.sc_id == ctlInfo.ctl_id {
+                return fd
+            }
+        }
+        return nil
+    }
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         guard let proto = protocolConfiguration as? NETunnelProviderProtocol,
@@ -11,8 +34,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler(nil)
             return
         }
-        // gomobile exposes Go func StartTunnel as WgtunnelCoreStartTunnel(config, tunFd)
-        let err = WgtunnelCoreStartTunnel(config, fd)
+        // gomobile exposes Go func StartTunnel as MobileStartTunnel (package mobile)
+        let err = MobileStartTunnel(config, fd)
         if err != nil {
             completionHandler(err as NSError?)
             return
@@ -25,7 +48,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        WgtunnelCoreStopTunnel()
+        MobileStopTunnel()
         completionHandler()
     }
 }
