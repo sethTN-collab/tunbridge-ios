@@ -125,6 +125,7 @@
 			children = (
 				1A0000000000000000000007 /* Info.plist */,
 				1A0000000000000000000008 /* PacketTunnelMac.entitlements */,
+				1A0000000000000000000011 /* main.swift */,
 			);
 			path = PacketTunnelMac;
 			sourceTree = "<group>";
@@ -152,7 +153,6 @@
 			isa = PBXGroup;
 			children = (
 				1A0000000000000000000004 /* PacketTunnelProvider.swift */,
-				1A0000000000000000000011 /* main.swift */,
 				1A0000000000000000000009 /* FailoverCoordinator.swift */,
 			);
 			path = PacketTunnel;
