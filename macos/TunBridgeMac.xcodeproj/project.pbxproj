@@ -31,18 +31,26 @@
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		3D0000000000000000000002 /* Embed App Extensions */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 16;
-			files = (
-				4A0000000000000000000007 /* PacketTunnelMac.appex in Embed App Extensions */,
-			);
-			name = "Embed System Extensions";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		3F0000000000000000000001 /* Embed System Extension */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/PacketTunnelMac.systemextension",
+			);
+			name = "Embed System Extension";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/SystemExtensions/PacketTunnelMac.systemextension",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nmkdir -p \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/SystemExtensions\"\nrm -rf \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/SystemExtensions/PacketTunnelMac.systemextension\"\ncp -R \"$BUILT_PRODUCTS_DIR/PacketTunnelMac.systemextension\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/SystemExtensions/\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXFileReference section */
 		1A0000000000000000000001 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
@@ -166,7 +174,7 @@
 				3A0000000000000000000001 /* Sources */,
 				3B0000000000000000000001 /* Frameworks */,
 				3C0000000000000000000001 /* Resources */,
-				3D0000000000000000000002 /* Embed App Extensions */,
+				3F0000000000000000000001 /* Embed System Extension */,
 			);
 			buildRules = (
 			);
