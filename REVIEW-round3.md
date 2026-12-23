@@ -83,9 +83,10 @@ archived individually; they archive with this session. No headless workers were 
 
 ## (e) Fix batch + state
 
-- tunbridge-ios **fd426b0**: R3-C1, R3-H1, R3-H2, R3-H3, R3-H4, R3-H5, R3-M1 (+ no-peer guard, MTU=0 guard).
+- tunbridge-ios **fd426b0** (+ visibility build fix **aeb7e2e**): R3-C1, R3-H1, R3-H2, R3-H3, R3-H4, R3-H5, R3-M1 (+ no-peer guard, MTU=0 guard).
 - wgtunnel-android (feat/tunnel-failover) **8a87c65**: R3-A1, R3-A2.
-- All 3 targets rebuilt green on the mini after the batch (compile/link only).
+- All 3 targets rebuilt green on the mini after the batch (iOS sim + macOS `BUILD SUCCEEDED`,
+  Android `assembleStandaloneDebug` + `testStandaloneDebugUnitTest` `BUILD SUCCESSFUL`, 2026-12-22) — compile/link only, still zero runtime testing.
 
 ## (f) Runtime test plan for the first on-device test (task 3 gate)
 
