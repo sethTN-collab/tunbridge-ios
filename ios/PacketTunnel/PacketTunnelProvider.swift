@@ -43,19 +43,25 @@ private func parseInterface(_ config: String) -> InterfaceConfig {
     var result = InterfaceConfig()
     var inInterface = false
     for rawLine in config.split(separator: "\n") {
-        let line = rawLine.trimmingCharacters(in: .whitespaces)
+        // R2-3: .whitespaces does NOT strip \r — CRLF configs silently defeated the
+        // old parser. Strip comments too, and APPEND repeated keys (wg-quick
+        // multi-line Address style) instead of overwriting.
+        var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let hash = line.firstIndex(of: "#") { line = String(line[..<hash]).trimmingCharacters(in: .whitespaces) }
+        if let semi = line.firstIndex(of: ";") { line = String(line[..<semi]).trimmingCharacters(in: .whitespaces) }
+        if line.isEmpty { continue }
         if line.hasPrefix("[") {
             inInterface = line.lowercased() == "[interface]"
             continue
         }
         guard inInterface, let eq = line.firstIndex(of: "=") else { continue }
         let key = line[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
-        let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+        let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespacesAndNewlines)
         switch key {
         case "address":
-            result.addresses = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            result.addresses.append(contentsOf: value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         case "dns":
-            result.dns = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            result.dns.append(contentsOf: value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         case "mtu":
             result.mtu = Int(value) ?? 1420
         default:
@@ -63,6 +69,17 @@ private func parseInterface(_ config: String) -> InterfaceConfig {
         }
     }
     return result
+}
+
+/// Bare host from an endpoint string ("1.2.3.4:51820" / "[v6]:51820" / "host:port").
+private func hostOnly(_ endpoint: String) -> String {
+    if endpoint.hasPrefix("["), let close = endpoint.firstIndex(of: "]") {
+        return String(endpoint[endpoint.index(after: endpoint.startIndex)..<close])
+    }
+    if let colon = endpoint.lastIndex(of: ":"), endpoint[endpoint.startIndex..<colon].contains(".") {
+        return String(endpoint[..<colon])
+    }
+    return endpoint
 }
 
 private func v4Mask(prefixLength: Int) -> String {
@@ -122,22 +139,41 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                                   userInfo: [NSLocalizedDescriptionKey: message]))
     }
 
-    /// Builds NE network settings entirely from the config (review H-2/H-3:
-    /// routes, IPv6, DNS, addressing and MTU must come from the config).
+    /// Builds NE network settings entirely from the config (review H-2/H-3).
+    /// R2-2/R2-3/R2-10: FAIL CLOSED — returns nil (start fails visibly) when the
+    /// config yields no interface address, no routes, or no DNS servers; IPv6 is
+    /// always captured (config v6 address, else a ULA blackhole route) so dual-stack
+    /// networks can never bypass the tunnel.
     private func buildSettings(_ config: String) -> NEPacketTunnelNetworkSettings? {
         let iface = parseInterface(config)
         guard let data = MobileConfigInfoJSON(config).data(using: .utf8),
               let info = try? JSONDecoder().decode(ConfigInfo.self, from: data) else {
             return nil
         }
-        let remote = info.peers.first?.endpoint ?? "127.0.0.1"
+        // Prefer the Swift-parsed addresses (prefix lengths preserved); fall back
+        // to the Go-parsed list (prefix lost → /32, /128) if the text parse failed.
+        var addresses = iface.addresses
+        if addresses.isEmpty {
+            addresses = info.address.map { $0.contains(":") ? $0 + "/128" : $0 + "/32" }
+        }
+        var dnsServers = iface.dns
+        if dnsServers.isEmpty { dnsServers = info.dns }
+        // Fail closed: no address, no routes, or no DNS must never yield a
+        // "connected" tunnel (silent bypass class from round 1).
+        guard !addresses.isEmpty else { return nil }
+        guard !dnsServers.isEmpty else { return nil }
+
+        let remote = hostOnly(info.peers.first?.endpoint ?? "127.0.0.1")
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: remote)
         settings.mtu = NSNumber(value: iface.mtu)
 
-        // IPv4 addressing from the config's [Interface] Address.
-        let v4Addrs = iface.addresses.filter { $0.contains(".") }
-        if let first = v4Addrs.first, let (addr, mask) = splitV4(first) {
-            settings.ipv4Settings = NEIPv4Settings(addresses: [addr], subnetMasks: [mask])
+        // IPv4 addressing from the config's [Interface] Address (all of them).
+        let v4 = addresses.compactMap { splitV4($0) }
+        if !v4.isEmpty {
+            settings.ipv4Settings = NEIPv4Settings(
+                addresses: v4.map { $0.0 },
+                subnetMasks: v4.map { $0.1 }
+            )
         }
 
         // Routes from the peers' AllowedIPs; default to full capture if absent.
@@ -154,29 +190,36 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
             }
         }
-        if v4Routes.isEmpty {
+        if v4Routes.isEmpty && !v4.isEmpty {
             v4Routes = [NEIPv4Route(destinationAddress: "0.0.0.0", subnetMask: "0.0.0.0")]
         }
         settings.ipv4Settings?.includedRoutes = v4Routes
 
-        // IPv6: only when the config carries a v6 interface address (review H-2:
-        // no silent v6 bypass — either tunnel it or the config has no v6 at all).
-        let v6Addrs = iface.addresses.filter { $0.contains(":") }
-        if let first6 = v6Addrs.first, let (addr, prefix) = splitV6(first6) {
-            let s = NEIPv6Settings(addresses: [addr], networkPrefixLengths: [NSNumber(value: prefix)])
+        // R2-2: ALWAYS install IPv6 settings. Config v6 address → tunnel it;
+        // otherwise a ULA blackhole (::/0 into utun, dropped by the peer) so
+        // dual-stack networks cannot bypass the VPN in plaintext.
+        let v6 = addresses.compactMap { splitV6($0) }
+        if !v6.isEmpty {
+            let s = NEIPv6Settings(
+                addresses: v6.map { $0.0 },
+                networkPrefixLengths: v6.map { NSNumber(value: $0.1) }
+            )
             if v6Routes.isEmpty {
                 v6Routes = [NEIPv6Route(destinationAddress: "::", networkPrefixLength: 0)]
             }
             s.includedRoutes = v6Routes
             settings.ipv6Settings = s
+        } else {
+            let s = NEIPv6Settings(addresses: ["fd00::2"], networkPrefixLengths: [128])
+            s.includedRoutes = [NEIPv6Route(destinationAddress: "::", networkPrefixLength: 0)]
+            settings.ipv6Settings = s
         }
+        if v6Routes.isEmpty && v4Routes.isEmpty { return nil } // no routes at all
 
         // DNS from the config; capture all queries into the tunnel.
-        if !iface.dns.isEmpty {
-            let dns = NEDNSSettings(servers: iface.dns)
-            dns.matchDomains = [""]
-            settings.dnsSettings = dns
-        }
+        let dns = NEDNSSettings(servers: dnsServers)
+        dns.matchDomains = [""]
+        settings.dnsSettings = dns
         return settings
     }
 
@@ -215,6 +258,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         setTunnelNetworkSettings(settings) { error in
             if let error = error {
+                // R2-15: the engine is already running — stop it so a retry can
+                // start cleanly instead of hitting "tunnel already running".
+                MobileStopTunnel()
                 completionHandler(error)
                 return
             }

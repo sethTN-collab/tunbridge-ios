@@ -18,8 +18,11 @@ enum ConfigStore {
     static let keyFallback = "wgFallbackConfig"
 
     private static var cachedAccessGroup: String?
+    private static let lock = NSLock() // R2-13: discovery is racy without it
 
     private static var accessGroup: String? {
+        lock.lock()
+        defer { lock.unlock() }
         if let g = cachedAccessGroup { return g }
         let probeAccount = "tunbridge-prefix-probe"
         let probeQuery: [String: Any] = [
@@ -30,7 +33,10 @@ enum ConfigStore {
         var add = probeQuery
         add[kSecValueData as String] = Data([0])
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { return nil }
+        let addStatus = SecItemAdd(add as CFDictionary, nil)
+        // R2-13: a racing process may have added the probe first — duplicate means
+        // the item exists, which is what we want to read attributes from.
+        guard addStatus == errSecSuccess || addStatus == errSecDuplicateItem else { return nil }
         var query = probeQuery
         query[kSecReturnAttributes as String] = true
         var result: CFTypeRef?
@@ -55,7 +61,12 @@ enum ConfigStore {
             kSecAttrAccessGroup as String: group,
             kSecAttrAccount as String: key,
         ]
-        SecItemDelete(query as CFDictionary)
+        // R2-13/N-16: upsert, never delete-then-add — a failed add must not
+        // destroy the previous config.
+        let update: [String: Any] = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
         var add = query
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

@@ -98,6 +98,10 @@ func usableIP(ip net.IP) bool {
 func resolveEndpoints(dc *wireproxyawg.DeviceConfig) (bool, error) {
 	changed := false
 	var firstErr error
+	// R2-15: ONE shared 3s budget for the whole peer loop, not 3s per peer —
+	// sequential per-peer timeouts multiplied under the global mutex.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	for i := range dc.Peers {
 		p := &dc.Peers[i]
 		if p.Endpoint == nil || *p.Endpoint == "" {
@@ -113,9 +117,8 @@ func resolveEndpoints(dc *wireproxyawg.DeviceConfig) (bool, error) {
 		if net.ParseIP(host) != nil {
 			continue // IP literal, nothing to resolve
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		prev, hadCache := lastResolved[host]
 		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		cancel()
 		var chosen string
 		if err == nil {
 			for _, a := range addrs {
@@ -128,22 +131,23 @@ func resolveEndpoints(dc *wireproxyawg.DeviceConfig) (bool, error) {
 		if chosen == "" {
 			// Lookup failed or returned only unusable answers: fall back to the
 			// last known good IP for this host, if we have one.
-			if cached, ok := lastResolved[host]; ok {
-				chosen = cached
+			if hadCache {
+				chosen = prev
 			} else {
 				if firstErr == nil {
 					firstErr = fmt.Errorf("resolve failed and no cached IP")
 				}
 				continue
 			}
-		} else {
-			lastResolved[host] = chosen
 		}
-		newEndpoint := net.JoinHostPort(chosen, port)
-		if newEndpoint != *p.Endpoint {
-			*p.Endpoint = newEndpoint
-			changed = true
+		// R2-14: changed-detection compares against the last-known-good cache
+		// (what the engine actually runs), not the raw hostname string.
+		*p.Endpoint = net.JoinHostPort(chosen, port)
+		if hadCache && chosen == prev {
+			continue // engine already runs this IP — no IPC set needed
 		}
+		lastResolved[host] = chosen
+		changed = true
 	}
 	return changed, firstErr
 }

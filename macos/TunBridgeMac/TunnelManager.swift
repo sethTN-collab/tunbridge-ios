@@ -13,13 +13,30 @@ enum TunnelManager {
 
     @discardableResult
     static func saveConfig(_ config: String) -> Bool { ConfigStore.save(config, forKey: ConfigStore.keyConfig) }
-    static func loadConfig() -> String? { ConfigStore.load(ConfigStore.keyConfig) }
+    static func loadConfig() -> String? {
+        if let v = ConfigStore.load(ConfigStore.keyConfig) { return v }
+        // R2-7: one-time migration from pre-Keychain defaults storage.
+        if let legacy = defaults?.string(forKey: "wgConfig"), !legacy.isEmpty {
+            ConfigStore.save(legacy, forKey: ConfigStore.keyConfig)
+            defaults?.removeObject(forKey: "wgConfig")
+            return legacy
+        }
+        return nil
+    }
     @discardableResult
     static func saveFailover(_ fallbackConfig: String, enabled: Bool) -> Bool {
         defaults?.set(enabled, forKey: "failoverEnabled")
         return ConfigStore.save(fallbackConfig, forKey: ConfigStore.keyFallback)
     }
-    static func loadFallbackConfig() -> String { ConfigStore.load(ConfigStore.keyFallback) ?? "" }
+    static func loadFallbackConfig() -> String {
+        if let v = ConfigStore.load(ConfigStore.keyFallback) { return v }
+        if let legacy = defaults?.string(forKey: "wgFallbackConfig"), !legacy.isEmpty {
+            ConfigStore.save(legacy, forKey: ConfigStore.keyFallback)
+            defaults?.removeObject(forKey: "wgFallbackConfig")
+            return legacy
+        }
+        return ""
+    }
     static func loadFailoverEnabled() -> Bool { defaults?.bool(forKey: "failoverEnabled") ?? false }
     static func lastFailoverEvent() -> String { defaults?.string(forKey: "lastFailoverEvent") ?? "none" }
     static func bumpGeneration() {

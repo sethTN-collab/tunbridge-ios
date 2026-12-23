@@ -75,7 +75,12 @@ final class FailoverCoordinator {
     private var lastConfigChangeMono: UInt64 = 0 // start or last apply (never-handshook grace anchor)
     private var lastRxTotal: Int64 = 0
     private var lastRxChangeMono: UInt64 = 0
+    private var lastTxTotal: Int64 = 0
+    private var lastTxChangeMono: UInt64 = 0
     private var lastRecoveryAttemptMono: UInt64 = 0
+    private var consecutiveFaults = 0
+    private var candidateFailures: [Int: Int] = [:]
+    private var txAtFailbackApply: Int64 = 0
 
     // repeated-event write throttle
     private var lastEvent = ""
@@ -115,6 +120,10 @@ final class FailoverCoordinator {
         lastConfigChangeMono = Self.mono()
         lastRxTotal = 0
         lastRxChangeMono = Self.mono()
+        lastTxTotal = 0
+        lastTxChangeMono = Self.mono()
+        consecutiveFaults = 0
+        candidateFailures = [:]
         guard self.enabled else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + .seconds(Int(tickSec)), repeating: .seconds(Int(tickSec)))
@@ -150,8 +159,14 @@ final class FailoverCoordinator {
         let nowWall = Int64(Date().timeIntervalSince1970)
 
         // User action since start? Cancel in-flight work and RE-ARM (review H-10/F-05).
+        // R2-5: if a fail-back verify was in flight, the engine runs the PRIMARY —
+        // model that reality and rewind the cursor to the known-good fallback.
         let gen = defaults?.integer(forKey: "failoverGeneration") ?? 0
         if gen != startGeneration {
+            if pendingFailbackApplyWallTs != nil, let idx = activeFallbackIndex {
+                activeFallbackIndex = nil
+                nextFallbackIdx = idx
+            }
             awaitingDDNSMono = nil
             pendingFailbackApplyWallTs = nil
             pendingFailbackSinceMono = nil
@@ -173,13 +188,23 @@ final class FailoverCoordinator {
             return
         }
 
-        // rx-progress tracking (proof of life overrides handshake age)
+        // rx/tx progress tracking. R2-1 (5/5 models): an IDLE healthy tunnel is not
+        // stale — WireGuard only handshakes when traffic flows, so handshake age
+        // grows without bound and rx stays flat on a healthy idle link. Staleness
+        // requires evidence of attempted egress: tx advancing while rx stays flat.
         let rxTotal = status.peers.reduce(Int64(0)) { $0 + $1.rxBytes }
+        let txTotal = status.peers.reduce(Int64(0)) { $0 + $1.txBytes }
         if rxTotal != lastRxTotal {
             lastRxTotal = rxTotal
             lastRxChangeMono = nowMono
         }
+        if txTotal != lastTxTotal {
+            lastTxTotal = txTotal
+            lastTxChangeMono = nowMono
+        }
         let rxFresh = Self.monoSec(nowMono - lastRxChangeMono) <= rxProgressWindowSec
+        let txActive = Self.monoSec(nowMono - lastTxChangeMono) <= rxProgressWindowSec
+        consecutiveFaults = 0 // healthy status read
 
         // Per-peer staleness, any-peer semantics (review: max() masked never-handshook peers).
         // A peer is stale if its handshake is older than the rekey-aware threshold,
@@ -191,8 +216,9 @@ final class FailoverCoordinator {
             }
             return p.handshakeAgeSec > staleThresholdSec
         }
-        // rx progress within the window is proof of life: not stale.
-        let staleNow = anyPeerStale && !rxFresh
+        // rx progress within the window is proof of life; tx inactivity means the
+        // device is idle — idle is "unknown", never stale (review R2-1).
+        let staleNow = anyPeerStale && !rxFresh && txActive
 
         if staleNow {
             consecutiveStaleTicks += 1
@@ -233,7 +259,18 @@ final class FailoverCoordinator {
             if Self.monoSec(nowMono - sinceMono) < failbackGraceSec {
                 return // still inside the verification window
             }
-            // Grace expired without a post-apply handshake: revert to the fallback.
+            // R2-1: on an IDLE device no handshake occurs within the window even when
+            // the primary is healthy (WireGuard handshakes only on traffic). If no tx
+            // was attempted during the window the result is INCONCLUSIVE — defer
+            // without counting an attempt or reverting.
+            if txTotal == txAtFailbackApply {
+                pendingFailbackApplyWallTs = nil
+                pendingFailbackSinceMono = nil
+                fallbackSinceMono = nowMono
+                write("fail-back verify inconclusive (device idle): deferred without charging an attempt")
+                return
+            }
+            // Grace expired with traffic attempted but no post-apply handshake: revert.
             pendingFailbackApplyWallTs = nil
             pendingFailbackSinceMono = nil
             let idx = activeFallbackIndex ?? 0
@@ -254,10 +291,12 @@ final class FailoverCoordinator {
                 }
             } else {
                 // Revert apply failed: the engine still runs the primary config
-                // (curConfig). Model reality instead of diverging (review H-12).
+                // (curConfig). Model reality and REWIND the cursor to the known-good
+                // fallback (review R2-5: otherwise it is skipped forever).
                 activeFallbackIndex = nil
                 fallbackSinceMono = nil
-                write("fail-back revert apply failed: engine still on primary; re-evaluating as on-primary")
+                nextFallbackIdx = idx
+                write("fail-back revert apply failed: engine still on primary; cursor rewound to fallback \(idx + 1)")
             }
             return
         }
@@ -281,6 +320,7 @@ final class FailoverCoordinator {
             let ok = MobileApplyConfig(fallbacks[idx], &err)
             if ok {
                 spend() // confirmed switch
+                candidateFailures[idx] = 0
                 activeFallbackIndex = idx
                 fallbackSinceMono = nowMono
                 nextFallbackIdx = idx + 1
@@ -290,8 +330,15 @@ final class FailoverCoordinator {
                 consecutiveStaleTicks = 0
                 write("switched to fallback \(idx + 1)")
             } else {
-                // Failed apply does NOT advance the cursor and does NOT spend (review F-12/H-4).
-                hold("apply failed for fallback \(idx + 1)")
+                // R2-8: a permanently-failing candidate must not block later ones.
+                // Failed apply does NOT spend; after 2 failures skip the candidate.
+                candidateFailures[idx] = (candidateFailures[idx] ?? 0) + 1
+                if (candidateFailures[idx] ?? 0) >= 2 {
+                    nextFallbackIdx = idx + 1
+                    write("fallback \(idx + 1) failed twice: skipping candidate")
+                } else {
+                    hold("apply failed for fallback \(idx + 1)")
+                }
             }
             return
         }
@@ -315,6 +362,7 @@ final class FailoverCoordinator {
             let ok = MobileApplyConfig(fallbacks[next], &err)
             if ok {
                 spend()
+                candidateFailures[next] = 0
                 activeFallbackIndex = next
                 fallbackSinceMono = nowMono
                 nextFallbackIdx = next + 1
@@ -322,7 +370,13 @@ final class FailoverCoordinator {
                 consecutiveStaleTicks = 0
                 write("fallback \(idx + 1) unhealthy; switched to fallback \(next + 1)")
             } else {
-                hold("apply failed for fallback \(next + 1)")
+                candidateFailures[next] = (candidateFailures[next] ?? 0) + 1
+                if (candidateFailures[next] ?? 0) >= 2 {
+                    nextFallbackIdx = next + 1
+                    write("fallback \(next + 1) failed twice: skipping candidate")
+                } else {
+                    hold("apply failed for fallback \(next + 1)")
+                }
             }
             return
         }
@@ -339,8 +393,11 @@ final class FailoverCoordinator {
         consecutiveStaleTicks = 0
         if ok {
             // Attempt itself is NOT charged; only a confirmed fail-back spends.
-            pendingFailbackApplyWallTs = nowWall
+            // R2-15: capture the apply timestamp AFTER the apply returns (the Go
+            // call re-resolves endpoints, so tick-entry time would predate it).
+            pendingFailbackApplyWallTs = Int64(Date().timeIntervalSince1970)
             pendingFailbackSinceMono = nowMono
+            txAtFailbackApply = txTotal
             write("fail-back attempt: primary applied, verifying post-apply handshake")
         } else {
             // Apply failed: engine untouched (Go validates before IpcSet). Retry
@@ -359,9 +416,29 @@ final class FailoverCoordinator {
     // MARK: engine fault (review H-11)
 
     private func handleEngineFault(_ status: TunnelStatus, _ nowMono: UInt64) {
+        consecutiveFaults += 1
         if !status.running {
             // dev == nil: IPC cannot recover this; the app must restart the tunnel.
             write("engine not running: restart the tunnel from the app")
+            return
+        }
+        // R2-6: never run recovery while a fail-back verify is in flight — the
+        // re-apply would silently undo the attempt and the stale pending state
+        // would latch a phantom "fail-back complete" on the next healthy tick.
+        if pendingFailbackApplyWallTs != nil {
+            if let idx = activeFallbackIndex {
+                activeFallbackIndex = nil
+                nextFallbackIdx = idx
+            }
+            pendingFailbackApplyWallTs = nil
+            pendingFailbackSinceMono = nil
+            write("engine fault during fail-back verify: attempt aborted, state reconciled")
+            return
+        }
+        // Require 2 consecutive faults before recovering: a transient IpcGet
+        // hiccup must not destroy peer state via replace_peers every minute.
+        guard consecutiveFaults >= 2 else {
+            write("engine fault: status dump unusable (waiting for confirmation)")
             return
         }
         // Running but the dump is unusable (IpcGet error / no peers): attempt a
