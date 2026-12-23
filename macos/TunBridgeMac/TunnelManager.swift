@@ -1,5 +1,6 @@
 import Foundation
 import NetworkExtension
+import SystemExtensions
 
 /// macOS tunnel manager. Unlike iOS (NEVPNManager.shared), macOS uses
 /// NETunnelProviderManager. Configs live in the Keychain via ConfigStore
