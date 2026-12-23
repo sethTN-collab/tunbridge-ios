@@ -343,6 +343,9 @@
 				CODE_SIGN_ENTITLEMENTS = TunBridgeMac/TunBridgeMac.entitlements;
 				ENABLE_HARDENED_RUNTIME = YES;
 				CODE_SIGN_STYLE = Manual;
+				OTHER_CODE_SIGN_FLAGS = (
+					"--timestamp",
+				);
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac DeveloperID";
 				PROVISIONING_PROFILE = 945ba197-fb5d-4de0-8145-d48547540c6c;
@@ -364,6 +367,9 @@
 				CODE_SIGN_ENTITLEMENTS = TunBridgeMac/TunBridgeMac.entitlements;
 				ENABLE_HARDENED_RUNTIME = YES;
 				CODE_SIGN_STYLE = Manual;
+				OTHER_CODE_SIGN_FLAGS = (
+					"--timestamp",
+				);
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac DeveloperID";
 				PROVISIONING_PROFILE = 945ba197-fb5d-4de0-8145-d48547540c6c;
@@ -388,6 +394,9 @@
 				);
 				ENABLE_HARDENED_RUNTIME = YES;
 				CODE_SIGN_STYLE = Manual;
+				OTHER_CODE_SIGN_FLAGS = (
+					"--timestamp",
+				);
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac PacketTunnel DeveloperID";
 				PROVISIONING_PROFILE = c9ff5de1-1520-4bc6-bbb9-67fa1d213ef1;
@@ -415,6 +424,9 @@
 				);
 				ENABLE_HARDENED_RUNTIME = YES;
 				CODE_SIGN_STYLE = Manual;
+				OTHER_CODE_SIGN_FLAGS = (
+					"--timestamp",
+				);
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac PacketTunnel DeveloperID";
 				PROVISIONING_PROFILE = c9ff5de1-1520-4bc6-bbb9-67fa1d213ef1;
