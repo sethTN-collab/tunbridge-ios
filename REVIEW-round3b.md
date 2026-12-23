@@ -58,3 +58,23 @@ All 3 targets green on the mini 2026-12-22: iOS sim + macOS `BUILD SUCCEEDED`; A
 ## Step 5
 
 All 5 r3b-* agents confirmed idle after their single turn; in-session agents archive with the session.
+
+## Addendum (2026-12-22, Ben's decisions)
+
+- **Per-tunnel DDNS is now OPT-OUT** (Android commit 2ca73cc): effective =
+  `appWideDDNSRecovery && !tunnel.isDDNSTunnel`; the per-tunnel switch is relabeled
+  "Exclude from DDNS recovery". iOS/macOS have a single primary+fallback, so the
+  app-wide toggle there is the only switch.
+- **macOS provider is now a SYSTEM extension** (iOS commits 9f716c2/ef19562/d9b7149/6a2bc0b/ef667b8),
+  per Ben's decision + TN3134 (Developer ID requires sysex; appex is MAS-only):
+  productType `com.apple.product-type.system-extension`, wrapper `systemextension`,
+  embed in SystemExtensions (dstSubfolderSpec 16) with CodeSignOnCopy, forced `-bundle`
+  link (productType sysex links as executable; NE providers are bundles), sysex Info.plist
+  (`com.apple.system-extension` point + NetworkExtension/NEProviderClasses/NEMachServiceName),
+  extension entitlement `packet-tunnel-provider-systemextension`, app entitlement
+  `com.apple.developer.system-extension.install`, and `OSSystemExtensionRequest` activation
+  in `TunnelManager.start` before the VPN starts (user approves once in System Settings).
+  Compile-verified green on the mini; **runtime behavior unverified until ADP + device test** —
+  first runtime test must confirm the sysex activates and the provider loads.
+- Builds after these changes: iOS sim + macOS `BUILD SUCCEEDED`; Android
+  `assembleStandaloneDebug` + unit tests `BUILD SUCCESSFUL` (all on mini, 2026-12-22).
