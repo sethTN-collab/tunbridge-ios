@@ -16,7 +16,7 @@
 		4A000000000000000000000A /* ConfigStore.swift in Sources (ext) */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000010 /* ConfigStore.swift */; };
 		4A0000000000000000000005 /* TunBridgeCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* TunBridgeCore.xcframework */; };
 		4A0000000000000000000006 /* TunBridgeCore.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* TunBridgeCore.xcframework */; settings = {ATTRIBUTES = (Embed, RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
-		4A0000000000000000000007 /* PacketTunnelMac.systemextension in Embed System Extensions */ = {isa = PBXBuildFile; fileRef = 1B0000000000000000000002 /* PacketTunnelMac.systemextension */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
+		4A0000000000000000000007 /* com.sethtn.tunbridge.mac.PacketTunnel.systemextension in Embed System Extensions */ = {isa = PBXBuildFile; fileRef = 1B0000000000000000000002 /* com.sethtn.tunbridge.mac.PacketTunnel.systemextension */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -40,15 +40,15 @@
 			files = (
 			);
 			inputPaths = (
-				"$(BUILT_PRODUCTS_DIR)/PacketTunnelMac.systemextension",
+				"$(BUILT_PRODUCTS_DIR)/com.sethtn.tunbridge.mac.PacketTunnel.systemextension",
 			);
 			name = "Embed System Extension";
 			outputPaths = (
-				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/SystemExtensions/PacketTunnelMac.systemextension",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/SystemExtensions/com.sethtn.tunbridge.mac.PacketTunnel.systemextension",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\nmkdir -p \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/SystemExtensions\"\nrm -rf \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/SystemExtensions/PacketTunnelMac.systemextension\"\ncp -R \"$BUILT_PRODUCTS_DIR/PacketTunnelMac.systemextension\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/SystemExtensions/\"\n";
+			shellScript = "set -e\nmkdir -p \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/SystemExtensions\"\nrm -rf \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/SystemExtensions/com.sethtn.tunbridge.mac.PacketTunnel.systemextension\"\ncp -R \"$BUILT_PRODUCTS_DIR/com.sethtn.tunbridge.mac.PacketTunnel.systemextension\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/SystemExtensions/\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -65,7 +65,7 @@
 		1A0000000000000000000008 /* PacketTunnelMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PacketTunnelMac.entitlements; sourceTree = "<group>"; };
 		1A000000000000000000000A /* TunBridgeCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = TunBridgeCore.xcframework; sourceTree = "<group>"; };
 		1B0000000000000000000001 /* TunBridgeMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TunBridgeMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		1B0000000000000000000002 /* PacketTunnelMac.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = PacketTunnelMac.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
+		1B0000000000000000000002 /* com.sethtn.tunbridge.mac.PacketTunnel.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = com.sethtn.tunbridge.mac.PacketTunnel.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -201,7 +201,7 @@
 			);
 			name = PacketTunnelMac;
 			productName = PacketTunnelMac;
-			productReference = 1B0000000000000000000002 /* PacketTunnelMac.systemextension */;
+			productReference = 1B0000000000000000000002 /* com.sethtn.tunbridge.mac.PacketTunnel.systemextension */;
 			productType = "com.apple.product-type.system-extension";
 		};
 /* End PBXNativeTarget section */
@@ -406,7 +406,7 @@
 				INFOPLIST_FILE = PacketTunnelMac/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../Frameworks");
 				PRODUCT_BUNDLE_IDENTIFIER = com.sethtn.tunbridge.mac.PacketTunnel;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = com.sethtn.tunbridge.mac.PacketTunnel;
 				SKIP_INSTALL = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
@@ -436,7 +436,7 @@
 				INFOPLIST_FILE = PacketTunnelMac/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../Frameworks");
 				PRODUCT_BUNDLE_IDENTIFIER = com.sethtn.tunbridge.mac.PacketTunnel;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = com.sethtn.tunbridge.mac.PacketTunnel;
 				SKIP_INSTALL = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 			};
