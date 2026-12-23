@@ -40,7 +40,7 @@ private struct TunnelStatus: Decodable {
 final class FailoverCoordinator {
     static let shared = FailoverCoordinator()
 
-    private let defaults = UserDefaults(suiteName: "group.com.sethtn.tunbridge")
+    private let defaults = UserDefaults(suiteName: ConfigStore.appGroup)
     private let queue = DispatchQueue(label: "com.sethtn.tunbridge.failover")
     private var timer: DispatchSourceTimer?
 

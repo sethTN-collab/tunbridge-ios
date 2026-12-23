@@ -8,7 +8,7 @@ import SystemExtensions
 /// matched by provider bundle id (review: managers?.first could reconfigure
 /// another VPN's profile).
 enum TunnelManager {
-    static let suite = "group.com.sethtn.tunbridge"
+    static let suite = ConfigStore.appGroup
     static let defaults = UserDefaults(suiteName: suite)
     static let providerBundleId = "com.sethtn.tunbridge.mac.PacketTunnel"
 

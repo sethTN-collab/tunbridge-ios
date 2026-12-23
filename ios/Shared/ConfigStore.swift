@@ -10,10 +10,17 @@ import Security
 /// group lands in the process default group ("<teamID>.<bundleID>"); reading its
 /// attributes back yields the team prefix, which we combine with the app group.
 /// Requires the keychain-access-groups entitlement:
-///   $(AppIdentifierPrefix)group.com.sethtn.tunbridge
+///   $(AppIdentifierPrefix)group.com.sethtn.tunbridge.{ios,mac} — per-platform (Ben 2026-12-22)
 /// (added to app + extension entitlements on both platforms).
 enum ConfigStore {
-    static let appGroup = "group.com.sethtn.tunbridge"
+    // Ben 2026-12-22: SPLIT app group per platform — the shared suite let an Apple-Silicon
+    // Mac running both the iOS and macOS apps crosstalk fail-over state (R2-16). Dev-only
+    // change (nothing shipped), so renaming now orphans nothing.
+    #if os(macOS)
+    static let appGroup = "group.com.sethtn.tunbridge.mac"
+    #else
+    static let appGroup = "group.com.sethtn.tunbridge.ios"
+    #endif
     static let keyConfig = "wgConfig"
     static let keyFallback = "wgFallbackConfig"
 

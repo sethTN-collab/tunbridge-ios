@@ -6,7 +6,7 @@ import NetworkExtension
 /// Non-secret state (fail-over events, generation, budget) stays in the
 /// app-group UserDefaults.
 enum TunnelManager {
-    static let suite = "group.com.sethtn.tunbridge"
+    static let suite = ConfigStore.appGroup
     static let defaults = UserDefaults(suiteName: suite)
 
     @discardableResult
