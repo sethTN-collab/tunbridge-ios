@@ -22,11 +22,11 @@ private let MAX_KCTL_NAME = 96
 // Config data parsed from the Go layer (MobileConfigInfoJSON): resolved peer
 // endpoints + allowedIPs. Interface Address/DNS/MTU are parsed from the raw
 // config text in Swift (Go's netip.Addr loses the prefix length).
-private struct PeerInfo: Decodable {
+struct PeerInfo: Decodable {
     let endpoint: String
     let allowedIPs: [String]
 }
-private struct ConfigInfo: Decodable {
+struct ConfigInfo: Decodable {
     let address: [String]
     let dns: [String]
     let mtu: Int
