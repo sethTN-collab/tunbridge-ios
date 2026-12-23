@@ -40,7 +40,24 @@ enum TunnelManager {
         }
         return ""
     }
-    static func loadFailoverEnabled() -> Bool { defaults?.bool(forKey: "failoverEnabled") ?? false }
+
+    // Ben 2026-12-22: all automation ON by default; every tunable is user-settable in the
+    // app UI and persisted in the app-group defaults, which the extension reads each tick.
+    static func loadFailoverEnabled() -> Bool { defaults?.bool(forKey: "failoverEnabled") ?? true }
+    static func loadDDNSRecoveryEnabled() -> Bool { defaults?.bool(forKey: "ddnsRecoveryEnabled") ?? true }
+    static func intSetting(_ key: String, _ def: Int) -> Int {
+        guard let d = defaults, d.object(forKey: key) != nil else { return def }
+        return d.integer(forKey: key)
+    }
+    static func setIntSetting(_ key: String, _ v: Int) {
+        defaults?.set(v, forKey: key)
+        bumpGeneration() // apply to a running tunnel's coordinator (cancels in-flight work)
+    }
+    static func setBoolSetting(_ key: String, _ v: Bool) {
+        defaults?.set(v, forKey: key)
+        bumpGeneration()
+    }
+
     static func lastFailoverEvent() -> String { defaults?.string(forKey: "lastFailoverEvent") ?? "none" }
     static func bumpGeneration() {
         // manual user action: cancels any in-flight fail-over switch

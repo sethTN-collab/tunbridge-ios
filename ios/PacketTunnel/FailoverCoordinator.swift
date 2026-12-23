@@ -45,17 +45,20 @@ final class FailoverCoordinator {
     private var timer: DispatchSourceTimer?
 
     // Health timing (see header). 180s > RekeyAfterTime(120s) + margin.
-    private let staleThresholdSec: Int64 = 180
+    // Ben 2026-12-22: the tunables below are USER-SETTABLE via the app settings UI
+    // (app-group defaults, read fresh each tick); the constants here are only the
+    // fallback defaults used when no value was ever written.
     private let neverHandshookGraceSec: Int64 = 90
     private let sustainedStaleTicksRequired = 3
     private let rxProgressWindowSec: Int64 = 60
     private let ddnsGraceSec: Int64 = 15
     private let failbackGraceSec: Int64 = 60
-    private let maxSwitchesPerWindow = 3          // shared pool (Ben's call)
-    private let windowSec: Int64 = 6 * 3600
-    private let tickSec: Int64 = 10
-    private let holdDownSec: Int64 = 30 * 60
-    private let maxFailbackAttemptsPerEpisode = 2
+
+    /// Reads a user-settable int from the app-group defaults, clamped to [lo, hi].
+    private func intSetting(_ key: String, _ def: Int64, _ lo: Int64, _ hi: Int64) -> Int64 {
+        guard let d = defaults, d.object(forKey: key) != nil else { return def }
+        return max(lo, min(hi, Int64(d.integer(forKey: key))))
+    }
 
     private var primaryConfig = ""
     private var fallbacks: [String] = []
@@ -151,6 +154,7 @@ final class FailoverCoordinator {
         consecutiveFaults = 0
         candidateFailures = [:]
         guard self.enabled else { return }
+        let tickSec = intSetting("failoverTickSec", 10, 5, 60)
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + .seconds(Int(tickSec)), repeating: .seconds(Int(tickSec)))
         t.setEventHandler { [weak self] in self?.tick() }
@@ -184,6 +188,15 @@ final class FailoverCoordinator {
         guard enabled else { return }
         let nowMono = Self.mono()
         let nowWall = Int64(Date().timeIntervalSince1970)
+
+        // User-settable automation variables (Ben 2026-12-22), read fresh each tick so
+        // changes in the app UI apply without a tunnel restart.
+        let staleThresholdSec = intSetting("failoverStaleThresholdSec", 180, 60, 3600)
+        let maxSwitchesPerWindow = Int(intSetting("failoverMaxSwitches", 3, 1, 10))
+        let windowSec = intSetting("failoverWindowHours", 6, 1, 168) * 3600
+        let holdDownSec = intSetting("failoverHoldDownMinutes", 30, 5, 1440) * 60
+        let maxFailbackAttemptsPerEpisode = Int(intSetting("failoverMaxAttempts", 2, 1, 10))
+        let ddnsEnabled = defaults?.bool(forKey: "ddnsRecoveryEnabled") ?? true
 
         // User action since start? Cancel in-flight work and RE-ARM (review H-10/F-05).
         // R2-5: if a fail-back verify was in flight, the engine runs the PRIMARY —
@@ -358,10 +371,14 @@ final class FailoverCoordinator {
             guard stale else { return }
             guard budgetLeft else { hold("budget exhausted"); return }
             if awaitingDDNSMono == nil {
-                var err: NSError?
-                _ = MobileRefreshEndpoint(&err)
                 awaitingDDNSMono = nowMono
-                write("ddns refresh attempted before fail-over")
+                if ddnsEnabled {
+                    var err: NSError?
+                    _ = MobileRefreshEndpoint(&err)
+                    write("ddns refresh attempted before fail-over")
+                } else {
+                    write("ddns recovery disabled in settings; skipping endpoint refresh")
+                }
                 return
             }
             if Self.monoSec(nowMono - awaitingDDNSMono!) < ddnsGraceSec { return }
@@ -400,10 +417,14 @@ final class FailoverCoordinator {
         if stale {
             guard budgetLeft else { hold("budget exhausted"); return }
             if awaitingDDNSMono == nil {
-                var err: NSError?
-                _ = MobileRefreshEndpoint(&err)
                 awaitingDDNSMono = nowMono
-                write("ddns refresh attempted on fallback \(idx + 1)")
+                if ddnsEnabled {
+                    var err: NSError?
+                    _ = MobileRefreshEndpoint(&err)
+                    write("ddns refresh attempted on fallback \(idx + 1)")
+                } else {
+                    write("ddns recovery disabled in settings; skipping endpoint refresh")
+                }
                 return
             }
             if Self.monoSec(nowMono - awaitingDDNSMono!) < ddnsGraceSec { return }
