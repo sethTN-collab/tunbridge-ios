@@ -15,7 +15,7 @@
 		4A0000000000000000000009 /* ConfigStore.swift in Sources (app) */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000010 /* ConfigStore.swift */; };
 		4A000000000000000000000A /* ConfigStore.swift in Sources (ext) */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000010 /* ConfigStore.swift */; };
 		4A0000000000000000000005 /* TunBridgeCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* TunBridgeCore.xcframework */; };
-		4A0000000000000000000006 /* TunBridgeCore.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* TunBridgeCore.xcframework */; settings = {ATTRIBUTES = (Embed, RemoveHeadersOnCopy, CodeSignOnCopy, ); }; // r3b S-H2: embedded framework must be re-signed with the app's team };
+		4A0000000000000000000006 /* TunBridgeCore.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* TunBridgeCore.xcframework */; settings = {ATTRIBUTES = (Embed, RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
 		4A0000000000000000000007 /* PacketTunnelMac.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 1B0000000000000000000002 /* PacketTunnelMac.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
