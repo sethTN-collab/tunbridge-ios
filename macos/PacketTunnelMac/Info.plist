@@ -10,8 +10,18 @@
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>NSExtension</key>
 	<dict>
-		<key>NSExtensionPointIdentifier</key><string>com.apple.networkextension.packet-tunnel</string>
+		<key>NSExtensionPointIdentifier</key><string>com.apple.system-extension</string>
 		<key>NSExtensionPrincipalClass</key><string>$(PRODUCT_MODULE_NAME).PacketTunnelProvider</string>
+	</dict>
+	<key>NetworkExtension</key>
+	<dict>
+		<key>NEProviderClasses</key>
+		<dict>
+			<key>com.apple.networkextension.packet-tunnel</key>
+			<string>$(PRODUCT_MODULE_NAME).PacketTunnelProvider</string>
+		</dict>
+		<key>NEMachServiceName</key>
+		<string>$(TeamIdentifierPrefix)com.sethtn.tunbridge.mac.packettunnel</string>
 	</dict>
 </dict>
 </plist>

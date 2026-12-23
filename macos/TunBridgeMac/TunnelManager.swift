@@ -70,8 +70,38 @@ enum TunnelManager {
         managers?.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerBundleId }
     }
 
+    /// Delegate for system-extension activation (Ben 2026-12-22: the macOS packet-tunnel
+    /// provider is a SYSTEM extension — required for Developer ID distribution, TN3134).
+    private final class SysexActivationDelegate: NSObject, OSSystemExtensionRequestDelegate {
+        static let shared = SysexActivationDelegate()
+        var onActivated: (() -> Void)?
+        var onFailed: ((Error) -> Void)?
+        func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+            NSLog("TunBridge: system extension needs user approval in System Settings")
+        }
+        func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+            if case .completed = result { onActivated?() }
+            else { onFailed?(NSError(domain: "TunBridge", code: 9, userInfo: [NSLocalizedDescriptionKey: "system extension activation did not complete"])) }
+        }
+        func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+            onFailed?(error)
+        }
+    }
+
     static func start(completion: @escaping (Error?) -> Void) {
         bumpGeneration()
+        let delegate = SysexActivationDelegate.shared
+        delegate.onActivated = { startVPN(completion: completion) }
+        delegate.onFailed = { completion($0) }
+        let request = OSSystemExtensionRequest.activationRequest(
+            forExtensionWithIdentifier: "com.sethtn.tunbridge.mac.PacketTunnel",
+            queue: .main
+        )
+        request.delegate = delegate
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+
+    private static func startVPN(completion: @escaping (Error?) -> Void) {
         NETunnelProviderManager.loadAllFromPreferences { managers, err in
             if let err = err { completion(err); return }
             let mgr = ourManager(managers) ?? NETunnelProviderManager()

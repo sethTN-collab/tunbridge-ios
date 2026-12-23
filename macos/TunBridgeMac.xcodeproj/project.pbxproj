@@ -16,7 +16,7 @@
 		4A000000000000000000000A /* ConfigStore.swift in Sources (ext) */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000010 /* ConfigStore.swift */; };
 		4A0000000000000000000005 /* TunBridgeCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* TunBridgeCore.xcframework */; };
 		4A0000000000000000000006 /* TunBridgeCore.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* TunBridgeCore.xcframework */; settings = {ATTRIBUTES = (Embed, RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
-		4A0000000000000000000007 /* PacketTunnelMac.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 1B0000000000000000000002 /* PacketTunnelMac.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4A0000000000000000000007 /* PacketTunnelMac.systemextension in Embed System Extensions */ = {isa = PBXBuildFile; fileRef = 1B0000000000000000000002 /* PacketTunnelMac.systemextension */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -35,11 +35,11 @@
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "";
-			dstSubfolderSpec = 13;
+			dstSubfolderSpec = 16;
 			files = (
 				4A0000000000000000000007 /* PacketTunnelMac.appex in Embed App Extensions */,
 			);
-			name = "Embed App Extensions";
+			name = "Embed System Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -57,7 +57,7 @@
 		1A0000000000000000000008 /* PacketTunnelMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PacketTunnelMac.entitlements; sourceTree = "<group>"; };
 		1A000000000000000000000A /* TunBridgeCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = TunBridgeCore.xcframework; sourceTree = "<group>"; };
 		1B0000000000000000000001 /* TunBridgeMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TunBridgeMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		1B0000000000000000000002 /* PacketTunnelMac.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PacketTunnelMac.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		1B0000000000000000000002 /* PacketTunnelMac.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = PacketTunnelMac.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -193,8 +193,8 @@
 			);
 			name = PacketTunnelMac;
 			productName = PacketTunnelMac;
-			productReference = 1B0000000000000000000002 /* PacketTunnelMac.appex */;
-			productType = "com.apple.product-type.app-extension";
+			productReference = 1B0000000000000000000002 /* PacketTunnelMac.systemextension */;
+			productType = "com.apple.product-type.system-extension";
 		};
 /* End PBXNativeTarget section */
 
