@@ -1,5 +1,25 @@
 import SwiftUI
 
+// Palette + layout matched to upstream WG Tunnel desktop (wgtunnel/desktop), ui/theme/Colors.kt
+enum WGTheme {
+    static let aqua = Color(hex: 0x76BEBD)
+    static let offWhite = Color(hex: 0xF2F2F4)
+    static let lightGrey = Color(hex: 0xECEDEF)
+    static let coolGray = Color(hex: 0x8D9D9F)
+    static let plantation = Color(hex: 0x2E3538)
+    static let shark = Color(hex: 0x21272A)
+    static let balticSea = Color(hex: 0x1C1B1F)   // dark background
+    static let healthy = Color(hex: 0x26A69A)
+    static let alert = Color(hex: 0xE53935)
+    static let warning = Color(hex: 0xFFB300)
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+}
+
 struct ContentView: View {
     @State private var status = "Idle"
     @State private var config = TunnelManager.loadConfig() ?? ""
@@ -14,16 +34,56 @@ struct ContentView: View {
     @State private var maxAttempts = TunnelManager.intSetting("failoverMaxAttempts", 2)
     @State private var staleSec = TunnelManager.intSetting("failoverStaleThresholdSec", 180)
 
+    private var isConnected: Bool { status == "Connected" }
+
     var body: some View {
         Form {
+            // Tunnel card — mirrors upstream desktop TunnelsScreen tunnel list item
+            Section {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(isConnected ? WGTheme.healthy : WGTheme.coolGray)
+                        .frame(width: 12, height: 12)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("TunBridge").font(.headline)
+                        Text(status)
+                            .font(.caption)
+                            .foregroundColor(isConnected ? WGTheme.healthy : WGTheme.coolGray)
+                    }
+                    Spacer()
+                    Button(isConnected ? "Disconnect" : "Connect") {
+                        if isConnected {
+                            TunnelManager.stop()
+                            status = "Idle"
+                        } else {
+                            TunnelManager.start { err in
+                                status = err == nil ? "Connected" : "Error: \(err!.localizedDescription)"
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(WGTheme.aqua)
+                    Button("Refresh") {
+                        TunnelManager.status { s in status = "\(s.rawValue)" }
+                        lastEvent = TunnelManager.lastFailoverEvent()
+                    }
+                }
+            } header: {
+                Text("Tunnels").font(.title3.bold()).textCase(nil)
+            }
+
             Section("Config (WireGuard/AmneziaWG)") {
                 TextEditor(text: $config).frame(minHeight: 160)
+                    .font(.system(.caption, design: .monospaced))
                 Button("Save") { TunnelManager.saveConfig(config) }
+                    .tint(WGTheme.aqua)
             }
             Section("Fail-over + fail-back (optional)") {
                 Toggle("Enable fail-over to fallback", isOn: $failoverEnabled)
+                    .tint(WGTheme.aqua)
                     .onChange(of: failoverEnabled) { _ in TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }
                 TextEditor(text: $fallbackConfig).frame(minHeight: 120)
+                    .font(.system(.caption, design: .monospaced))
                     .onChange(of: fallbackConfig) { _ in TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }
                 Text("Fail-back returns to the primary automatically after a 30min hold-down.")
                     .font(.caption)
@@ -31,6 +91,7 @@ struct ContentView: View {
             }
             Section("Automation settings (on by default)") {
                 Toggle("DDNS recovery (re-resolve endpoints)", isOn: $ddnsRecovery)
+                    .tint(WGTheme.aqua)
                     .onChange(of: ddnsRecovery) { _ in TunnelManager.setBoolSetting("ddnsRecoveryEnabled", ddnsRecovery) }
                 Stepper("Max fail-overs per window: \(maxSwitches)", value: $maxSwitches, in: 1...10)
                     .onChange(of: maxSwitches) { _ in TunnelManager.setIntSetting("failoverMaxSwitches", maxSwitches) }
@@ -43,26 +104,11 @@ struct ContentView: View {
                 Stepper("Unhealthy after (sec): \(staleSec)", value: $staleSec, in: 60...600)
                     .onChange(of: staleSec) { _ in TunnelManager.setIntSetting("failoverStaleThresholdSec", staleSec) }
             }
-            Section("Tunnel") {
-                Text("Status: \(status)")
-                HStack {
-                    Button("Connect") {
-                        TunnelManager.start { err in
-                            status = err == nil ? "Connected" : "Error: \(err!.localizedDescription)"
-                        }
-                    }
-                    Button("Disconnect") {
-                        TunnelManager.stop()
-                        status = "Idle"
-                    }
-                    Button("Refresh") {
-                        TunnelManager.status { s in status = "\(s.rawValue)" }
-                        lastEvent = TunnelManager.lastFailoverEvent()
-                    }
-                }
-            }
         }
         .padding()
         .frame(minWidth: 480, minHeight: 520)
+        .background(WGTheme.balticSea)
+        .foregroundColor(WGTheme.offWhite)
+        .preferredColorScheme(.dark)
     }
 }
