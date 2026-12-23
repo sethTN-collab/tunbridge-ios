@@ -33,13 +33,14 @@ private struct ConfigInfo: Decodable {
     let peers: [PeerInfo]
 }
 
-private struct InterfaceConfig {
+struct InterfaceConfig {
     var addresses: [String] = [] // with prefix, e.g. "10.0.0.2/24"
     var dns: [String] = []
     var mtu: Int = 1420
+    var keepalive: Int = 0 // [Interface] PersistentKeepalive (R3: dead-endpoint signal)
 }
 
-private func parseInterface(_ config: String) -> InterfaceConfig {
+func parseInterface(_ config: String) -> InterfaceConfig {
     var result = InterfaceConfig()
     var inInterface = false
     for rawLine in config.split(separator: "\n") {
@@ -64,6 +65,8 @@ private func parseInterface(_ config: String) -> InterfaceConfig {
             result.dns.append(contentsOf: value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         case "mtu":
             result.mtu = Int(value) ?? 1420
+        case "persistentkeepalive":
+            result.keepalive = Int(value) ?? 0
         default:
             break
         }
@@ -162,19 +165,22 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // "connected" tunnel (silent bypass class from round 1).
         guard !addresses.isEmpty else { return nil }
         guard !dnsServers.isEmpty else { return nil }
+        guard !info.peers.isEmpty else { return nil } // R3: peer-less config = blackhole "connected"
 
         let remote = hostOnly(info.peers.first?.endpoint ?? "127.0.0.1")
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: remote)
-        settings.mtu = NSNumber(value: iface.mtu)
+        settings.mtu = NSNumber(value: iface.mtu > 0 ? iface.mtu : 1420) // R3: MTU=0 must not reach NE
 
         // IPv4 addressing from the config's [Interface] Address (all of them).
+        // R3 (F3-1/N-6/F-3): ALWAYS install ipv4Settings — mirror of the R2-2 v6
+        // blackhole. A v6-only-address config gets a TEST-NET dummy address so its
+        // v4 routes still land in the utun (dropped by cryptokey routing) instead
+        // of letting IPv4 bypass the tunnel in plaintext while UI shows Connected.
         let v4 = addresses.compactMap { splitV4($0) }
-        if !v4.isEmpty {
-            settings.ipv4Settings = NEIPv4Settings(
-                addresses: v4.map { $0.0 },
-                subnetMasks: v4.map { $0.1 }
-            )
-        }
+        let v4Settings = NEIPv4Settings(
+            addresses: v4.isEmpty ? ["192.0.2.1"] : v4.map { $0.0 },
+            subnetMasks: v4.isEmpty ? ["255.255.255.255"] : v4.map { $0.1 }
+        )
 
         // Routes from the peers' AllowedIPs; default to full capture if absent.
         var v4Routes: [NEIPv4Route] = []
@@ -190,10 +196,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
             }
         }
-        if v4Routes.isEmpty && !v4.isEmpty {
+        if v4Routes.isEmpty {
             v4Routes = [NEIPv4Route(destinationAddress: "0.0.0.0", subnetMask: "0.0.0.0")]
         }
-        settings.ipv4Settings?.includedRoutes = v4Routes
+        v4Settings.includedRoutes = v4Routes
+        settings.ipv4Settings = v4Settings
 
         // R2-2: ALWAYS install IPv6 settings. Config v6 address → tunnel it;
         // otherwise a ULA blackhole (::/0 into utun, dropped by the peer) so

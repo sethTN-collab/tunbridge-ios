@@ -17,8 +17,11 @@ enum TunnelManager {
         if let v = ConfigStore.load(ConfigStore.keyConfig) { return v }
         // R2-7: one-time migration from pre-Keychain defaults storage.
         if let legacy = defaults?.string(forKey: "wgConfig"), !legacy.isEmpty {
-            ConfigStore.save(legacy, forKey: ConfigStore.keyConfig)
-            defaults?.removeObject(forKey: "wgConfig")
+            // R3 (N-3/F4/F-6/F3-2/N5): never destroy the only copy — delete the
+            // legacy defaults value only after the Keychain write is confirmed.
+            if ConfigStore.save(legacy, forKey: ConfigStore.keyConfig) {
+                defaults?.removeObject(forKey: "wgConfig")
+            }
             return legacy
         }
         return nil
@@ -31,8 +34,9 @@ enum TunnelManager {
     static func loadFallbackConfig() -> String {
         if let v = ConfigStore.load(ConfigStore.keyFallback) { return v }
         if let legacy = defaults?.string(forKey: "wgFallbackConfig"), !legacy.isEmpty {
-            ConfigStore.save(legacy, forKey: ConfigStore.keyFallback)
-            defaults?.removeObject(forKey: "wgFallbackConfig")
+            if ConfigStore.save(legacy, forKey: ConfigStore.keyFallback) {
+                defaults?.removeObject(forKey: "wgFallbackConfig")
+            }
             return legacy
         }
         return ""

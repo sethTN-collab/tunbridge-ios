@@ -95,8 +95,9 @@ func usableIP(ip net.IP) bool {
 //
 // Returns changed=true if any endpoint string was rewritten. Returns an error
 // only when a hostname cannot be resolved AND has no cached last-known-good.
-func resolveEndpoints(dc *wireproxyawg.DeviceConfig) (bool, error) {
+func resolveEndpoints(dc *wireproxyawg.DeviceConfig) (bool, map[string]string, error) {
 	changed := false
+	staged := map[string]string{} // R3: committed to lastResolved only after the engine accepts the new endpoints
 	var firstErr error
 	// R2-15: ONE shared 3s budget for the whole peer loop, not 3s per peer —
 	// sequential per-peer timeouts multiplied under the global mutex.
@@ -146,10 +147,21 @@ func resolveEndpoints(dc *wireproxyawg.DeviceConfig) (bool, error) {
 		if hadCache && chosen == prev {
 			continue // engine already runs this IP — no IPC set needed
 		}
-		lastResolved[host] = chosen
+		staged[host] = chosen
 		changed = true
 	}
-	return changed, firstErr
+	return changed, staged, firstErr
+}
+
+// commitResolved merges staged endpoint resolutions into the last-known-good
+// cache. Round-3 regression fix (flash F-9): call only AFTER the engine accepted
+// the rewritten endpoints (successful start/apply/refresh). On failure the cache
+// must keep the old values, otherwise the next refresh sees "no change" and the
+// update is never applied. Caller must hold mu.
+func commitResolved(staged map[string]string) {
+	for h, ip := range staged {
+		lastResolved[h] = ip
+	}
 }
 
 // ConfigInfoJSON parses a config and returns the interface/peer data Swift
@@ -166,7 +178,8 @@ func ConfigInfoJSON(config string) string {
 		b, _ := json.Marshal(map[string]string{"error": "parse config failed"})
 		return string(b)
 	}
-	_, _ = resolveEndpoints(conf.Device) // best-effort; cache warms here too
+	_, staged, _ := resolveEndpoints(conf.Device) // best-effort; cache warms here too
+	commitResolved(staged)
 	for _, a := range conf.Device.Address {
 		info.Address = append(info.Address, a.String())
 	}
@@ -205,8 +218,9 @@ func StartTunnel(config string, tunFd int) error {
 	if err != nil {
 		return fmt.Errorf("parse config: %w", err)
 	}
-	if _, err := resolveEndpoints(conf.Device); err != nil {
-		return fmt.Errorf("resolve endpoints: %w", err)
+	_, staged, resErr := resolveEndpoints(conf.Device)
+	if resErr != nil {
+		return fmt.Errorf("resolve endpoints: %w", resErr)
 	}
 	mtu := conf.Device.MTU
 	if mtu == 0 {
@@ -241,6 +255,7 @@ func StartTunnel(config string, tunFd int) error {
 	dev = d
 	tunDev = t
 	curConfig = config
+	commitResolved(staged)
 	return nil
 }
 
@@ -281,8 +296,9 @@ func ApplyConfig(config string) error {
 	if err != nil {
 		return fmt.Errorf("parse config: %w", err)
 	}
-	if _, err := resolveEndpoints(conf.Device); err != nil {
-		return fmt.Errorf("resolve endpoints: %w", err)
+	_, staged, resErr := resolveEndpoints(conf.Device)
+	if resErr != nil {
+		return fmt.Errorf("resolve endpoints: %w", resErr)
 	}
 	ipcRequest, err := wireproxyawg.CreateIPCRequest(conf.Device, true)
 	if err != nil {
@@ -292,6 +308,7 @@ func ApplyConfig(config string) error {
 		return fmt.Errorf("ipc set: %w", err)
 	}
 	curConfig = config
+	commitResolved(staged)
 	return nil
 }
 
@@ -310,7 +327,7 @@ func RefreshEndpoint() error {
 	if err != nil {
 		return fmt.Errorf("parse config: %w", err)
 	}
-	changed, err := resolveEndpoints(conf.Device)
+	changed, staged, err := resolveEndpoints(conf.Device)
 	if err != nil {
 		return err
 	}
@@ -324,6 +341,7 @@ func RefreshEndpoint() error {
 	if err := dev.IpcSet(ipcRequest.IpcRequest); err != nil {
 		return fmt.Errorf("ipc set: %w", err)
 	}
+	commitResolved(staged)
 	return nil
 }
 

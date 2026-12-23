@@ -80,11 +80,18 @@ final class FailoverCoordinator {
     private var lastRecoveryAttemptMono: UInt64 = 0
     private var consecutiveFaults = 0
     private var candidateFailures: [Int: Int] = [:]
-    private var txAtFailbackApply: Int64 = 0
+    private var txAtFailbackApply: Int64 = 0 // R3: -1 = baseline not yet settled (post-apply)
+    private var primaryKeepaliveSec: Int64 = 0 // R3: PersistentKeepalive of the primary config
 
     // repeated-event write throttle
     private var lastEvent = ""
     private var lastEventMono: UInt64 = 0
+
+    private static func configInfo(_ config: String) -> ConfigInfo? {
+        guard let data = MobileConfigInfoJSON(config).data(using: .utf8),
+              let info = try? JSONDecoder().decode(ConfigInfo.self, from: data) else { return nil }
+        return info
+    }
 
     private static func mono() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
     private static func monoSec(_ ns: UInt64) -> Int64 { Int64(ns / 1_000_000_000) }
@@ -107,6 +114,25 @@ final class FailoverCoordinator {
         self.primaryConfig = primaryConfig
         fallbacks = fallbackConfigs
         self.enabled = enabled && !fallbackConfigs.isEmpty
+        primaryKeepaliveSec = Int64(parseInterface(primaryConfig).keepalive)
+        // R3 (N-2/F-5): NE settings (addressing/routes/DNS) are installed once from
+        // the primary and are NOT re-derived on switch — require every fallback to
+        // share the primary's shape (address/DNS/AllowedIPs) or disable fail-over,
+        // fail closed with a visible event.
+        if self.enabled, let pInfo = Self.configInfo(primaryConfig) {
+            for fb in fallbacks {
+                guard let fInfo = Self.configInfo(fb),
+                      Set(fInfo.address.map { $0.lowercased() }) == Set(pInfo.address.map { $0.lowercased() }),
+                      Set(fInfo.dns.map { $0.lowercased() }) == Set(pInfo.dns.map { $0.lowercased() }),
+                      Set(fInfo.peers.flatMap { $0.allowedIPs }.map { $0.lowercased() })
+                        == Set(pInfo.peers.flatMap { $0.allowedIPs }.map { $0.lowercased() })
+                else {
+                    self.enabled = false
+                    write("fallback config shape differs from primary (address/dns/routes): fail-over DISABLED")
+                    return
+                }
+            }
+        }
         startGeneration = defaults?.integer(forKey: "failoverGeneration") ?? 0
         awaitingDDNSMono = nil
         activeFallbackIndex = nil
@@ -149,6 +175,7 @@ final class FailoverCoordinator {
         failbackDisarmed = false
         nextFallbackIdx = 0
         consecutiveStaleTicks = 0
+        primaryKeepaliveSec = 0
     }
 
     // MARK: tick
@@ -217,8 +244,12 @@ final class FailoverCoordinator {
             return p.handshakeAgeSec > staleThresholdSec
         }
         // rx progress within the window is proof of life; tx inactivity means the
-        // device is idle — idle is "unknown", never stale (review R2-1).
-        let staleNow = anyPeerStale && !rxFresh && txActive
+        // device is idle — idle is "unknown", never stale (review R2-1). R3 (N1):
+        // with PersistentKeepalive > 0 a HEALTHY tunnel handshakes every keepalive
+        // interval regardless of traffic, so handshake age alone proves death — the
+        // tx-demand gate alone would go blind to a dead endpoint once the session
+        // rejects (tx cannot advance without a session).
+        let staleNow = anyPeerStale && !rxFresh && (txActive || primaryKeepaliveSec > 0)
 
         if staleNow {
             consecutiveStaleTicks += 1
@@ -256,6 +287,13 @@ final class FailoverCoordinator {
                 write("fail-back complete: primary handshake confirmed after apply")
                 return
             }
+            if txAtFailbackApply < 0 {
+                // R3 (N-1/F-1): the baseline must be sampled from the POST-apply
+                // peer set — replace_peers resets the tx counters, so a pre-apply
+                // baseline compared counters across two different configs.
+                txAtFailbackApply = txTotal
+                return
+            }
             if Self.monoSec(nowMono - sinceMono) < failbackGraceSec {
                 return // still inside the verification window
             }
@@ -264,10 +302,24 @@ final class FailoverCoordinator {
             // was attempted during the window the result is INCONCLUSIVE — defer
             // without counting an attempt or reverting.
             if txTotal == txAtFailbackApply {
+                // R3 (F-2/N-2/F1): the apply SUCCEEDED — the engine runs the PRIMARY
+                // now. Model that reality: stay on the primary, rewind the cursor to
+                // the known-good fallback so a dead primary fails back over to it, and
+                // count the deferral against the episode cap so an idle device cannot
+                // re-apply the primary every hold-down forever (F1b).
                 pendingFailbackApplyWallTs = nil
                 pendingFailbackSinceMono = nil
-                fallbackSinceMono = nowMono
-                write("fail-back verify inconclusive (device idle): deferred without charging an attempt")
+                let idx = activeFallbackIndex ?? 0
+                activeFallbackIndex = nil
+                fallbackSinceMono = nil
+                nextFallbackIdx = idx
+                failbackAttemptsThisEpisode += 1
+                if failbackAttemptsThisEpisode >= maxFailbackAttemptsPerEpisode {
+                    failbackDisarmed = true
+                    write("fail-back unverifiable on idle device twice: disarmed until next fail-over or restart")
+                } else {
+                    write("fail-back verify inconclusive (device idle): kept primary, cursor rewound to fallback \(idx + 1)")
+                }
                 return
             }
             // Grace expired with traffic attempted but no post-apply handshake: revert.
@@ -356,7 +408,7 @@ final class FailoverCoordinator {
             }
             if Self.monoSec(nowMono - awaitingDDNSMono!) < ddnsGraceSec { return }
             awaitingDDNSMono = nil
-            let next = idx + 1
+            let next = max(nextFallbackIdx, idx + 1) // R3 (N-5/F-4): honor the skip cursor, not just idx+1
             guard next < fallbacks.count else { hold("no candidates left"); return }
             var err: NSError?
             let ok = MobileApplyConfig(fallbacks[next], &err)
@@ -397,7 +449,7 @@ final class FailoverCoordinator {
             // call re-resolves endpoints, so tick-entry time would predate it).
             pendingFailbackApplyWallTs = Int64(Date().timeIntervalSince1970)
             pendingFailbackSinceMono = nowMono
-            txAtFailbackApply = txTotal
+            txAtFailbackApply = -1 // R3: settle the baseline on the first post-apply tick
             write("fail-back attempt: primary applied, verifying post-apply handshake")
         } else {
             // Apply failed: engine untouched (Go validates before IpcSet). Retry
