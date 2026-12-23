@@ -77,6 +77,11 @@ enum TunnelManager {
         static let shared = SysexActivationDelegate()
         var onActivated: (() -> Void)?
         var onFailed: ((Error) -> Void)?
+        func request(_ request: OSSystemExtensionRequest,
+                     actionForReplacingExtension existing: OSSystemExtensionProperties,
+                     withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
+            return .replace
+        }
         func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
             NSLog("TunBridge: system extension needs user approval in System Settings")
         }
