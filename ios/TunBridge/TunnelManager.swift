@@ -28,6 +28,7 @@ enum TunnelManager {
     @discardableResult
     static func saveFailover(_ fallbackConfig: String, enabled: Bool) -> Bool {
         defaults?.set(enabled, forKey: "failoverEnabled")
+        bumpGeneration() // R4: running coordinator must re-read enabled/fallbacks
         return ConfigStore.save(fallbackConfig, forKey: ConfigStore.keyFallback)
     }
     static func loadFallbackConfig() -> String {
@@ -43,8 +44,15 @@ enum TunnelManager {
 
     // Ben 2026-12-22: all automation ON by default; every tunable is user-settable in the
     // app UI and persisted in the app-group defaults, which the extension reads each tick.
-    static func loadFailoverEnabled() -> Bool { defaults?.bool(forKey: "failoverEnabled") ?? true }
-    static func loadDDNSRecoveryEnabled() -> Bool { defaults?.bool(forKey: "ddnsRecoveryEnabled") ?? true }
+    // R4 (review): `?? true` never fired — UserDefaults.bool returns false for a missing key.
+    static func loadFailoverEnabled() -> Bool {
+        guard let d = defaults, d.object(forKey: "failoverEnabled") != nil else { return true }
+        return d.bool(forKey: "failoverEnabled")
+    }
+    static func loadDDNSRecoveryEnabled() -> Bool {
+        guard let d = defaults, d.object(forKey: "ddnsRecoveryEnabled") != nil else { return true }
+        return d.bool(forKey: "ddnsRecoveryEnabled")
+    }
     static func intSetting(_ key: String, _ def: Int) -> Int {
         guard let d = defaults, d.object(forKey: key) != nil else { return def }
         return d.integer(forKey: key)
@@ -58,7 +66,11 @@ enum TunnelManager {
         bumpGeneration()
     }
 
-    static func lastFailoverEvent() -> String { defaults?.string(forKey: "lastFailoverEvent") ?? "none" }
+    static func lastFailoverEvent() -> String {
+        if let v = defaults?.string(forKey: "lastFailoverEvent"), !v.isEmpty { return v }
+        if let v = ConfigStore.load("lastFailoverEvent"), !v.isEmpty { return v } // R4: sysex-on-macOS writes here
+        return "none"
+    }
     static func bumpGeneration() {
         // manual user action: cancels any in-flight fail-over switch
         defaults?.set((defaults?.integer(forKey: "failoverGeneration") ?? 0) + 1, forKey: "failoverGeneration")
@@ -85,6 +97,17 @@ enum TunnelManager {
                     catch { completion(error) }
                 }
             }
+        }
+    }
+
+    // R4 (review): drive UI status from the REAL VPN status, not from the nil-error of
+    // startVPNTunnel (a provider-side failure used to leave a green "Connected").
+    @discardableResult
+    static func observeStatus(_ cb: @escaping (NEVPNStatus) -> Void) -> NSObjectProtocol {
+        let conn = NEVPNManager.shared().connection
+        cb(conn.status)
+        return NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: conn, queue: .main) { _ in
+            cb(NEVPNManager.shared().connection.status)
         }
     }
 

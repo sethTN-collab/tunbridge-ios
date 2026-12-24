@@ -22,6 +22,33 @@ enum ConfigStore {
     static let appGroup = "group.com.sethtn.tunbridge.ios"
     #endif
     static let keyConfig = "wgConfig"
+
+    /// R4 (review): on macOS the system extension runs as ROOT, where
+    /// UserDefaults(suiteName:) resolves to /var/root's container — not the logged-in
+    /// user's — so tunables/generation would never reach the sysex. As root, read the
+    /// console user's group-container plist directly. On iOS (appex runs as the user)
+    /// the plain suite is correct.
+    static func sharedDefaults() -> UserDefaults? {
+        #if os(macOS)
+        if getuid() == 0 {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/stat")
+            p.arguments = ["-f", "%Su", "/dev/console"]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            guard (try? p.run()) == true else { return UserDefaults(suiteName: appGroup) }
+            p.waitUntilExit()
+            if p.terminationStatus == 0,
+               let data = try? pipe.fileHandleForReading.readToEnd(),
+               let user = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !user.isEmpty, user != "root", user != "loginwindow",
+               let d = UserDefaults(contentsOfFile: "/Users/\(user)/Library/Group Containers/\(appGroup).plist") {
+                return d
+            }
+        }
+        #endif
+        return UserDefaults(suiteName: appGroup)
+    }
     static let keyFallback = "wgFallbackConfig"
 
     private static var cachedAccessGroup: String?

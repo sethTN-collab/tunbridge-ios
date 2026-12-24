@@ -40,7 +40,8 @@ private struct TunnelStatus: Decodable {
 final class FailoverCoordinator {
     static let shared = FailoverCoordinator()
 
-    private let defaults = UserDefaults(suiteName: ConfigStore.appGroup)
+    // R4: macOS sysex runs as root — read the console user's app-group container
+    private let defaults = ConfigStore.sharedDefaults()
     private let queue = DispatchQueue(label: "com.sethtn.tunbridge.failover")
     private var timer: DispatchSourceTimer?
 
@@ -546,6 +547,9 @@ final class FailoverCoordinator {
         lastEventMono = nowMono
         defaults?.set(event, forKey: "lastFailoverEvent")
         defaults?.set(Date().timeIntervalSince1970, forKey: "lastFailoverEventTime")
+        // R4: the app (user context) cannot see the root sysex's defaults container on macOS —
+        // mirror the event into the shared keychain access group so the UI can display it.
+        _ = ConfigStore.save(event, forKey: "lastFailoverEvent")
         NSLog("TunBridge failover: %@", event)
     }
 }

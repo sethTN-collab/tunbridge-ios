@@ -33,7 +33,18 @@ struct ContentView: View {
     @State private var maxAttempts = TunnelManager.intSetting("failoverMaxAttempts", 2)
     @State private var staleSec = TunnelManager.intSetting("failoverStaleThresholdSec", 180)
 
-    private var isConnected: Bool { status == "Connected" }
+    @State private var vpnStatus: NEVPNStatus = .invalid
+    @State private var statusObserver: NSObjectProtocol?
+    private var isConnected: Bool { vpnStatus == .connected }
+    private var statusText: String {
+        if !status.isEmpty && status != "Connected" && status != "Idle" { return status } // error text
+        switch vpnStatus {
+        case .connected: return "Connected"
+        case .connecting, .reasserting: return "Connecting…"
+        case .disconnecting: return "Disconnecting…"
+        default: return "Idle"
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -44,7 +55,7 @@ struct ContentView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("TunBridge")
                                 .font(.headline)
-                            Text(status)
+                            Text(statusText)
                                 .font(.caption)
                                 .foregroundColor(isConnected ? WGTheme.healthy : WGTheme.coolGray)
                         }
@@ -54,11 +65,10 @@ struct ContentView: View {
                             set: { on in
                                 if on {
                                     TunnelManager.start { err in
-                                        status = err == nil ? "Connected" : "Error: \(err!.localizedDescription)"
+                                        if let err { status = "Error: \(err.localizedDescription)" }
                                     }
                                 } else {
                                     TunnelManager.stop()
-                                    status = "Idle"
                                 }
                             }
                         ))
@@ -109,6 +119,13 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Tunnels")
+            .onAppear {
+                statusObserver = TunnelManager.observeStatus { st in
+                    vpnStatus = st
+                    if st == .disconnected || st == .invalid { status = "" }
+                }
+            }
+            .onDisappear { if let o = statusObserver { NotificationCenter.default.removeObserver(o) } }
             .toolbarBackground(WGTheme.aqua, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
         }

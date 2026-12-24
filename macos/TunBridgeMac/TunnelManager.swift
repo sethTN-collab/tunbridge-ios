@@ -30,6 +30,7 @@ enum TunnelManager {
     @discardableResult
     static func saveFailover(_ fallbackConfig: String, enabled: Bool) -> Bool {
         defaults?.set(enabled, forKey: "failoverEnabled")
+        bumpGeneration() // R4: running coordinator must re-read enabled/fallbacks, not keep stale copy
         return ConfigStore.save(fallbackConfig, forKey: ConfigStore.keyFallback)
     }
     static func loadFallbackConfig() -> String {
@@ -45,8 +46,16 @@ enum TunnelManager {
 
     // Ben 2026-12-22: all automation ON by default; every tunable is user-settable in the
     // app UI and persisted in the app-group defaults, which the extension reads each tick.
-    static func loadFailoverEnabled() -> Bool { defaults?.bool(forKey: "failoverEnabled") ?? true }
-    static func loadDDNSRecoveryEnabled() -> Bool { defaults?.bool(forKey: "ddnsRecoveryEnabled") ?? true }
+    // R4 (review): UserDefaults.bool returns false for a MISSING key, so `?? true` never fired —
+    // fresh installs silently got fail-over/DDNS OFF despite the ON-by-default decision.
+    static func loadFailoverEnabled() -> Bool {
+        guard let d = defaults, d.object(forKey: "failoverEnabled") != nil else { return true }
+        return d.bool(forKey: "failoverEnabled")
+    }
+    static func loadDDNSRecoveryEnabled() -> Bool {
+        guard let d = defaults, d.object(forKey: "ddnsRecoveryEnabled") != nil else { return true }
+        return d.bool(forKey: "ddnsRecoveryEnabled")
+    }
     static func intSetting(_ key: String, _ def: Int) -> Int {
         guard let d = defaults, d.object(forKey: key) != nil else { return def }
         return d.integer(forKey: key)
@@ -60,7 +69,11 @@ enum TunnelManager {
         bumpGeneration()
     }
 
-    static func lastFailoverEvent() -> String { defaults?.string(forKey: "lastFailoverEvent") ?? "none" }
+    static func lastFailoverEvent() -> String {
+        if let v = defaults?.string(forKey: "lastFailoverEvent"), !v.isEmpty { return v }
+        if let v = ConfigStore.load("lastFailoverEvent"), !v.isEmpty { return v } // R4: sysex-on-macOS writes here
+        return "none"
+    }
     static func bumpGeneration() {
         // manual user action: cancels any in-flight fail-over switch
         defaults?.set((defaults?.integer(forKey: "failoverGeneration") ?? 0) + 1, forKey: "failoverGeneration")
@@ -73,32 +86,55 @@ enum TunnelManager {
 
     /// Delegate for system-extension activation (Ben 2026-12-22: the macOS packet-tunnel
     /// provider is a SYSTEM extension — required for Developer ID distribution, TN3134).
+    // R4 (review): one delegate PER REQUEST (the old shared singleton clobbered callbacks on
+    // concurrent starts), retained until its callback fires. Replacement only when the incoming
+    // extension is same-team and not older — otherwise cancel (no silent downgrade).
     private final class SysexActivationDelegate: NSObject, OSSystemExtensionRequestDelegate {
-        static let shared = SysexActivationDelegate()
-        var onActivated: (() -> Void)?
-        var onFailed: ((Error) -> Void)?
+        let onActivated: () -> Void
+        let onFailed: (Error) -> Void
+        let onNeedsApproval: () -> Void
+        init(onActivated: @escaping () -> Void, onFailed: @escaping (Error) -> Void, onNeedsApproval: @escaping () -> Void) {
+            self.onActivated = onActivated
+            self.onFailed = onFailed
+            self.onNeedsApproval = onNeedsApproval
+        }
         func request(_ request: OSSystemExtensionRequest,
                      actionForReplacingExtension existing: OSSystemExtensionProperties,
                      withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
+            guard ext.teamIdentifier == existing.teamIdentifier,
+                  ext.bundleVersion.compare(existing.bundleVersion, options: .numeric) != .orderedAscending else {
+                onFailed(NSError(domain: "TunBridge", code: 10, userInfo: [NSLocalizedDescriptionKey: "sysex replacement rejected (different team or older version)"]))
+                return .cancel
+            }
             return .replace
         }
         func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
             NSLog("TunBridge: system extension needs user approval in System Settings")
+            onNeedsApproval()
         }
         func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
-            if case .completed = result { onActivated?() }
-            else { onFailed?(NSError(domain: "TunBridge", code: 9, userInfo: [NSLocalizedDescriptionKey: "system extension activation did not complete"])) }
+            if case .completed = result { onActivated() }
+            else { onFailed(NSError(domain: "TunBridge", code: 9, userInfo: [NSLocalizedDescriptionKey: "system extension activation did not complete"])) }
         }
         func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
-            onFailed?(error)
+            onFailed(error)
         }
     }
+    private static var pendingDelegate: SysexActivationDelegate?
 
     static func start(completion: @escaping (Error?) -> Void) {
         bumpGeneration()
-        let delegate = SysexActivationDelegate.shared
-        delegate.onActivated = { startVPN(completion: completion) }
-        delegate.onFailed = { completion($0) }
+        // R4: if the sysex is already active, skip the activation request entirely.
+        let alreadyActive = OSSystemExtensionManager.shared.extensions.contains {
+            $0.bundleIdentifier == "com.sethtn.tunbridge.mac.PacketTunnel" && $0.isActivated
+        }
+        if alreadyActive { startVPN(completion: completion); return }
+        let delegate = SysexActivationDelegate(
+            onActivated: { startVPN(completion: completion) },
+            onFailed: { completion($0) },
+            onNeedsApproval: { completion(NSError(domain: "TunBridge", code: 11, userInfo: [NSLocalizedDescriptionKey: "approve the system extension in System Settings > General > Login Items & Extensions, then retry"])) }
+        )
+        pendingDelegate = delegate // retain for the request lifetime
         let request = OSSystemExtensionRequest.activationRequest(
             forExtensionWithIdentifier: "com.sethtn.tunbridge.mac.PacketTunnel",
             queue: .main
@@ -137,6 +173,23 @@ enum TunnelManager {
                 }
             }
         }
+    }
+
+    // R4 (review): UI status must track the real tunnel status, not the start call's nil error.
+    @discardableResult
+    static func observeStatus(_ cb: @escaping (NEVPNStatus) -> Void) -> Any {
+        cb(currentStatusSync())
+        let t = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+            status { cb($0) }
+        }
+        return t
+    }
+    private static func currentStatusSync() -> NEVPNStatus {
+        var result: NEVPNStatus = .invalid
+        let sem = DispatchSemaphore(value: 0)
+        status { result = $0; sem.signal() }
+        sem.wait(timeout: .now() + 2)
+        return result
     }
 
     static func stop() {
