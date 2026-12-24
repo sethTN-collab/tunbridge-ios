@@ -1,4 +1,5 @@
 import SwiftUI
+import NetworkExtension
 
 // Palette + layout matched to upstream WG Tunnel desktop (wgtunnel/desktop), ui/theme/Colors.kt
 enum WGTheme {

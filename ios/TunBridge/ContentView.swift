@@ -1,4 +1,5 @@
 import SwiftUI
+import NetworkExtension
 
 // Palette matched to upstream WG Tunnel (wgtunnel/android + wgtunnel/desktop), ui/theme/Color.kt
 enum WGTheme {
