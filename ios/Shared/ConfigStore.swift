@@ -41,9 +41,9 @@ enum ConfigStore {
             if p.terminationStatus == 0,
                let data = try? pipe.fileHandleForReading.readToEnd(),
                let user = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !user.isEmpty, user != "root", user != "loginwindow",
-               let path = "/Users/\(user)/Library/Group Containers/\(appGroup).plist"
-            if let d = UserDefaults(contentsOfFile: path) { return d }
+               !user.isEmpty, user != "root", user != "loginwindow" {
+                let path = "/Users/\(user)/Library/Group Containers/\(appGroup).plist"
+                if let d = UserDefaults(contentsOfFile: path) { return d }
             }
         }
         #endif
