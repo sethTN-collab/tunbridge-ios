@@ -342,12 +342,6 @@ struct TunnelDetailView: View {
             }
         }
         .navigationTitle("TunBridge")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button { dismiss() } label: { Image(systemName: "chevron.left").foregroundColor(WGTheme.aqua) }
-            }
-        }
         .sheet(isPresented: $showEditor) { ConfigEditorSheet(config: $config) }
         .sheet(isPresented: $showFallbackEditor) { ConfigEditorSheet(config: $fallbackConfig, onSave: { TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }) }
         .background(WGTheme.balticSea)
