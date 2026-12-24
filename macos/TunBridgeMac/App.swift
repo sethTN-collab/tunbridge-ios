@@ -36,7 +36,7 @@ struct TunBridgeMacApp: App {
         // Match upstream wg-tunnel desktop: a real window visible on launch
         // (upstream Main.kt: MaterialDecoratedWindow(visible=true), min 640x480),
         // app keeps running when the window is closed (upstream onCloseRequest = hide).
-        WindowGroup("TunBridge") {
+        WindowGroup(id: "main", "TunBridge") {
             ContentView()
         }
         .defaultLaunchBehavior(.presented)
@@ -46,6 +46,7 @@ struct TunBridgeMacApp: App {
 }
 
 struct MenuBarView: View {
+    @Environment(\.openWindow) private var openWindow
     @State private var status = "Idle"
     @State private var vpnStatus: NEVPNStatus = .invalid
     @State private var statusObserver: Any?
@@ -60,6 +61,7 @@ struct MenuBarView: View {
         Text("TunBridge: \(statusText)")
         Text("Last event: \(lastEvent)").font(.caption)
         Divider()
+        Button("Show TunBridge") { openWindow(id: "main") }
         Button("Connect") {
             TunnelManager.start { err in
                 if let err { status = "Error: \(err.localizedDescription)" }
