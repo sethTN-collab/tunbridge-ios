@@ -36,7 +36,7 @@ struct TunBridgeMacApp: App {
         // Match upstream wg-tunnel desktop: a real window visible on launch
         // (upstream Main.kt: MaterialDecoratedWindow(visible=true), min 640x480),
         // app keeps running when the window is closed (upstream onCloseRequest = hide).
-        WindowGroup(id: "main", title: "TunBridge") {
+        WindowGroup("TunBridge", id: "main") {
             ContentView()
         }
         .defaultLaunchBehavior(.presented)
