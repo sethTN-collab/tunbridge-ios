@@ -9,9 +9,10 @@ Portal: developer.apple.com → Certificates, Identifiers & Profiles → **Devic
 | Name | Platform | Device ID (hardware UUID) | Serial |
 |---|---|---|---|
 | mini (Mac mini, Vibe host) | macOS | 67C2A686-86B6-5FA3-9A1D-14D2A62CE9E1 | RG2Y434N17 |
-| air (bmw-macbookair) | macOS | <run on air: system_profiler SPHardwareDataType \| grep 'Hardware UUID'> | <serial> |
-| neo (Martha's MacBook) | macOS | <run on neo> | <serial> |
-| <4th mac> | macOS | <uuid> | <serial> |
+| air (bmw-macbookair) | macOS | PENDING (queued fleet task pending/air/*-air-hardware-uuid.task — air asleep) | PENDING |
+| neo (Martha's MacBook) | macOS | 2AD25F63-F4F1-5353-8903-F105A3F7AC5B | FPWLQR1H9C |
+| mkw (mkwlaptop, Martha) | macOS | 5391A861-D01F-53B0-A87A-3DE5B1FE8009 | L6RWQX74T7 |
+| tkw (tkwlaptop, Thomas) | macOS | D3DA47F7-E160-5C19-BF07-C7078062F180 | FVFGP0BBQ72X |
 
 ## iPads (4) / iPhones (2)
 
