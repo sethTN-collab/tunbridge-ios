@@ -55,12 +55,14 @@ final class VPNStatusModel: ObservableObject {
     static let shared = VPNStatusModel()
     @Published var status: NEVPNStatus = .invalid
     @Published var lastEvent: String = TunnelManager.lastFailoverEvent()
+    @Published var lastStartError: String = TunnelManager.lastStartError()
     private var observer: Any?
     private init() {
         observer = TunnelManager.observeStatus { st in
             DispatchQueue.main.async {
                 self.status = st
                 self.lastEvent = TunnelManager.lastFailoverEvent()
+                self.lastStartError = TunnelManager.lastStartError()
             }
         }
     }
@@ -180,6 +182,10 @@ struct TunnelsTab: View {
         switch vpn.status {
         case .connected: return "Connected"
         case .connecting, .reasserting: return "Connecting…"
+        case .disconnected:
+            // 2026-12-24: after a failed start, show the sysex's mirrored error instead of "Idle"
+            let e = vpn.lastStartError
+            return e.isEmpty ? "Disconnected" : "Error: \(e)"
         default: return "Idle"
         }
     }

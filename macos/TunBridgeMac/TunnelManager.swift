@@ -17,6 +17,14 @@ enum TunnelManager {
 
     // 2026-12-24 (Ben): tunnel display name — set from the imported file's name (upstream
     // wg-tunnel names tunnels from the .conf filename); renameable in the detail view.
+    static func lastStartError() -> String {
+        ConfigStore.sharedDefaults()?.string(forKey: "lastStartError") ?? ""
+    }
+    static func clearStartError() {
+        ConfigStore.sharedDefaults()?.removeObject(forKey: "lastStartError")
+        _ = ConfigStore.save("", forKey: "lastStartError")
+    }
+
     static func tunnelName() -> String {
         guard let d = defaults, let n = d.string(forKey: "tunnelName"), !n.isEmpty else { return "TunBridge" }
         return n
@@ -176,6 +184,7 @@ enum TunnelManager {
                     mgr.loadFromPreferences { err in
                         if let err = err { completion(err); return }
                         do {
+                            clearStartError()
                             try mgr.connection.startVPNTunnel()
                             completion(nil)
                         } catch {
