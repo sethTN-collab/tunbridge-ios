@@ -40,7 +40,7 @@ struct TunBridgeMacApp: App {
             ContentView()
         }
         .defaultLaunchBehavior(.presented)
-        .windowMinimumSize(width: 640, height: 480)
+        .defaultSize(width: 640, height: 480)
         .windowResizability(.contentSize)
     }
 }
