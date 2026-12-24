@@ -1,11 +1,13 @@
 import SwiftUI
 import NetworkExtension
+import ServiceManagement
 
-// Layout matched to upstream WG Tunnel desktop (wgtunnel-desktop, composeApp):
-// left 88dp nav rail (Tunnels / Auto-tunnel / Settings / Support), main area with
-// large title + "+" add menu, tunnel cards with inline switch, centered empty state
-// (logo circle, "No tunnels yet", aqua "+ Add a tunnel" pill, getting-started link).
-// ui/theme/Colors.kt palette.
+// Layout matched to upstream WG Tunnel desktop screenshots (2026-12-24) + source
+// (wgtunnel-desktop composeApp): 88-wide nav rail (hamburger, Tunnels/Auto-tunnel/
+// Settings/Support), flat tunnel rows (status dot, name, chevron, switch w/ divider),
+// pushed detail view (back arrow + name title, aqua section headers, icon rows),
+// Auto-tunnel tab = status banner + pill Start button + grouped network rows,
+// Settings/Support = grouped icon rows. Palette: ui/theme/Colors.kt.
 enum WGTheme {
     static let aqua = Color(hex: 0x76BEBD)
     static let offWhite = Color(hex: 0xF2F2F4)
@@ -32,7 +34,7 @@ private enum Tab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .tunnels: return "Tunnels"
-        case .failover: return "Fail-over"
+        case .failover: return "Auto-tunnel"   // upstream tab name; holds our fail-over automation
         case .settings: return "Settings"
         case .support: return "Support"
         }
@@ -52,18 +54,18 @@ struct ContentView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Nav rail (upstream: 88dp WideNavigationRail, App.kt)
-            VStack(spacing: 16) {
+            // Nav rail (upstream WideNavigationRail, 88dp, App.kt)
+            VStack(spacing: 18) {
                 Image(systemName: "line.3.horizontal")
                     .foregroundColor(WGTheme.coolGray)
-                    .padding(.top, 14)
+                    .padding(.top, 16)
                 ForEach(Tab.allCases) { t in
-                    VStack(spacing: 4) {
+                    VStack(spacing: 3) {
                         Image(systemName: t.icon)
                             .font(.title2)
                             .foregroundColor(tab == t ? WGTheme.aqua : WGTheme.coolGray)
-                            .frame(width: 36, height: 36)
-                            .background(tab == t ? WGTheme.aqua.opacity(0.15) : Color.clear)
+                            .frame(width: 38, height: 30)
+                            .background(tab == t ? WGTheme.aqua.opacity(0.18) : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 9))
                         Text(t.title)
                             .font(.caption2)
@@ -79,16 +81,67 @@ struct ContentView: View {
 
             Divider()
 
-            switch tab {
-            case .tunnels: TunnelsTab()
-            case .failover: FailoverTab()
-            case .settings: SettingsTab()
-            case .support: SupportTab()
+            Group {
+                switch tab {
+                case .tunnels: TunnelsTab()
+                case .failover: FailoverTab()
+                case .settings: SettingsTab()
+                case .support: SupportTab()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(WGTheme.balticSea)
         .foregroundColor(WGTheme.offWhite)
         .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - Shared bits
+
+private struct SectionHeader: View {
+    let text: String
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption.bold())
+            .foregroundColor(WGTheme.aqua)
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
+            .padding(.bottom, 6)
+    }
+}
+
+private struct RowDivider: View {
+    var body: some View { Divider().padding(.leading, 56) }
+}
+
+// Flat list row: icon, title, subtitle, trailing (chevron and/or switch) — upstream ListItem style
+private struct IconRow<Trailing: View>: View {
+    let icon: String
+    let title: String
+    let subtitle: String?
+    let enabled: Bool
+    @ViewBuilder let trailing: () -> Trailing
+    init(icon: String, title: String, subtitle: String? = nil, enabled: Bool = true, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.icon = icon; self.title = title; self.subtitle = subtitle; self.enabled = enabled; self.trailing = trailing
+    }
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundColor(enabled ? WGTheme.offWhite : WGTheme.coolGray)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundColor(enabled ? WGTheme.offWhite : WGTheme.coolGray)
+                if let s = subtitle {
+                    Text(s).font(.caption).foregroundColor(WGTheme.coolGray)
+                }
+            }
+            Spacer()
+            trailing()
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 10)
     }
 }
 
@@ -99,11 +152,9 @@ struct TunnelsTab: View {
     @State private var status = "Idle"
     @State private var vpnStatus: NEVPNStatus = .invalid
     @State private var statusObserver: Any?
-    @State private var lastEvent = TunnelManager.lastFailoverEvent()
-    @State private var showAddMenu = false
     @State private var showImporter = false
-    @State private var showDetail = false
-    @State private var editorDraft = ""
+    @State private var showEditor = false
+    @State private var navPath: [String] = []
 
     private var isConnected: Bool { vpnStatus == .connected }
     private var statusText: String {
@@ -117,118 +168,99 @@ struct TunnelsTab: View {
     private var hasConfig: Bool { !config.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Top bar (upstream TopAppBar: title left, "+" action right)
-            HStack {
-                Text("Tunnels").font(.largeTitle.bold())
-                Spacer()
-                Menu {
-                    Button("Import from file") { showImporter = true }
-                    Button("Import from clipboard") {
-                        if let s = NSPasteboard.general.string(forType: .string) { config = s; TunnelManager.saveConfig(s) }
-                    }
-                    Button("Create from scratch") { editorDraft = ""; showDetail = true }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.title2)
-                        .foregroundColor(WGTheme.aqua)
-                        .frame(width: 32, height: 32)
-                }
-                .menuStyle(.borderlessButton)
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
-
-            if hasConfig {
-                ScrollView {
-                    VStack(spacing: 12) {
-                        // Tunnel card (upstream TunnelList row: status dot, name, status, switch)
-                        Button { showDetail = true } label: {
-                            HStack(spacing: 12) {
-                                Circle()
-                                    .fill(isConnected ? WGTheme.healthy : WGTheme.coolGray)
-                                    .frame(width: 12, height: 12)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("TunBridge").font(.headline).foregroundColor(WGTheme.offWhite)
-                                    Text(statusText)
-                                        .font(.caption)
-                                        .foregroundColor(isConnected ? WGTheme.healthy : WGTheme.coolGray)
-                                }
-                                Spacer()
-                                Toggle("", isOn: Binding(
-                                    get: { isConnected },
-                                    set: { on in
-                                        if on { TunnelManager.start { err in if let err { status = "Error: \(err.localizedDescription)" } } }
-                                        else { TunnelManager.stop() }
-                                    }
-                                ))
-                                .labelsHidden()
-                                .tint(WGTheme.aqua)
-                                .onTapGesture {} // let the row button win
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                            .background(WGTheme.shark)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 24)
-
-                        Text("Last event: \(lastEvent)")
-                            .font(.caption)
-                            .foregroundColor(WGTheme.coolGray)
-                    }
-                    .padding(.top, 8)
-                }
-            } else {
-                // Empty state (upstream GettingStartedSection)
-                Spacer()
-                VStack(spacing: 14) {
-                    Circle()
-                        .fill(WGTheme.shark)
-                        .frame(width: 88, height: 88)
-                        .overlay(Image(systemName: "lock.shield").font(.largeTitle).foregroundColor(WGTheme.aqua))
-                    Text("No tunnels yet").font(.title2.bold())
-                    Text("TunBridge doesn't provide VPN servers. Add a WireGuard config from your VPN provider or your own server.")
-                        .font(.subheadline)
-                        .foregroundColor(WGTheme.coolGray)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 340)
+        NavigationStack(path: $navPath) {
+            VStack(spacing: 0) {
+                // Top bar (upstream TopAppBar: title left, "+" right)
+                HStack {
+                    Text("Tunnels").font(.largeTitle.bold())
+                    Spacer()
                     Menu {
                         Button("Import from file") { showImporter = true }
                         Button("Import from clipboard") {
                             if let s = NSPasteboard.general.string(forType: .string) { config = s; TunnelManager.saveConfig(s) }
                         }
-                        Button("Create from scratch") { editorDraft = ""; showDetail = true }
+                        Button("Create from scratch") { showEditor = true }
                     } label: {
-                        Label("Add a tunnel", systemImage: "plus")
-                            .font(.headline)
-                            .foregroundColor(WGTheme.balticSea)
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 12)
-                            .background(WGTheme.aqua)
-                            .clipShape(Capsule())
+                        Image(systemName: "plus").font(.title2).foregroundColor(WGTheme.aqua)
                     }
                     .menuStyle(.borderlessButton)
-                    Button("Getting started guide") {
-                        if let u = URL(string: "https://github.com/sethTN/tunbridge-ios") { NSWorkspace.shared.open(u) }
-                    }
-                    .font(.subheadline)
-                    .foregroundColor(WGTheme.aqua)
                 }
-                Spacer()
+                .padding(.horizontal, 24)
+                .padding(.vertical, 14)
+
+                if hasConfig {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            // Flat tunnel row (upstream TunnelList item: dot, name, chevron, switch+divider)
+                            Button { navPath.append("detail") } label: {
+                                HStack(spacing: 12) {
+                                    Circle()
+                                        .fill(isConnected ? WGTheme.healthy : WGTheme.coolGray)
+                                        .frame(width: 10, height: 10)
+                                    Text("TunBridge").foregroundColor(WGTheme.offWhite)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundColor(WGTheme.coolGray).font(.caption)
+                                    Divider().frame(height: 20)
+                                    Toggle("", isOn: Binding(
+                                        get: { isConnected },
+                                        set: { on in
+                                            if on { TunnelManager.start { err in if let err { status = "Error: \(err.localizedDescription)" } } }
+                                            else { TunnelManager.stop() }
+                                        }))
+                                    .labelsHidden().tint(WGTheme.aqua)
+                                }
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            RowDivider()
+                        }
+                    }
+                } else {
+                    Spacer()
+                    VStack(spacing: 14) {
+                        Circle()
+                            .fill(WGTheme.shark)
+                            .frame(width: 88, height: 88)
+                            .overlay(Image(systemName: "lock.shield").font(.largeTitle).foregroundColor(WGTheme.aqua))
+                        Text("No tunnels yet").font(.title2.bold())
+                        Text("TunBridge doesn't provide VPN servers. Add a WireGuard config from your VPN provider or your own server.")
+                            .font(.subheadline).foregroundColor(WGTheme.coolGray)
+                            .multilineTextAlignment(.center).frame(maxWidth: 340)
+                        Menu {
+                            Button("Import from file") { showImporter = true }
+                            Button("Import from clipboard") {
+                                if let s = NSPasteboard.general.string(forType: .string) { config = s; TunnelManager.saveConfig(s) }
+                            }
+                            Button("Create from scratch") { showEditor = true }
+                        } label: {
+                            Label("Add a tunnel", systemImage: "plus")
+                                .font(.headline).foregroundColor(WGTheme.balticSea)
+                                .padding(.horizontal, 24).padding(.vertical, 12)
+                                .background(WGTheme.aqua).clipShape(Capsule())
+                        }
+                        .menuStyle(.borderlessButton)
+                        Button("Getting started guide") {
+                            if let u = URL(string: "https://github.com/sethTN/tunbridge-ios") { NSWorkspace.shared.open(u) }
+                        }
+                        .font(.subheadline).foregroundColor(WGTheme.aqua)
+                    }
+                    Spacer()
+                }
             }
+            .navigationDestination(for: String.self) { _ in
+                TunnelDetailView(config: $config, showEditor: $showEditor)
+            }
+            .background(WGTheme.balticSea)
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.plainText, .text], allowsMultipleSelection: false) { res in
             if case .success(let urls) = res, let u = urls.first,
                let s = try? String(contentsOf: u, encoding: .utf8) {
-                config = s
-                TunnelManager.saveConfig(s)
+                config = s; TunnelManager.saveConfig(s)
             }
         }
-        .sheet(isPresented: $showDetail) {
-            TunnelDetailSheet(config: $config, editorDraft: $editorDraft, status: $status)
-        }
+        .sheet(isPresented: $showEditor) { ConfigEditorSheet(config: $config) }
         .onAppear {
             statusObserver = TunnelManager.observeStatus { st in
                 vpnStatus = st
@@ -239,142 +271,273 @@ struct TunnelsTab: View {
     }
 }
 
-// MARK: - Tunnel detail sheet (status + config editor + fail-over fallback)
+// MARK: - Tunnel detail (pushed; upstream detail screen: back arrow + name, aqua section headers)
 
-struct TunnelDetailSheet: View {
+struct TunnelDetailView: View {
     @Binding var config: String
-    @Binding var editorDraft: String
-    @Binding var status: String
+    @Binding var showEditor: Bool
+    @Environment(\.dismiss) private var dismiss
     @State private var fallbackConfig = TunnelManager.loadFallbackConfig()
     @State private var failoverEnabled = TunnelManager.loadFailoverEnabled()
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("TunBridge").font(.title2.bold())
-                Spacer()
-                Button("Done") { dismiss() }.tint(WGTheme.aqua)
-            }
-            .padding()
-            Form {
-                Section("Config (WireGuard/AmneziaWG)") {
-                    TextEditor(text: $config).frame(minHeight: 160)
-                        .font(.system(.caption, design: .monospaced))
-                    Button("Save") { TunnelManager.saveConfig(config) }.tint(WGTheme.aqua)
-                }
-                Section("Fail-over + fail-back (optional)") {
-                    Toggle("Enable fail-over to fallback", isOn: $failoverEnabled)
-                        .tint(WGTheme.aqua)
-                        .onChange(of: failoverEnabled) { _ in TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }
-                    TextEditor(text: $fallbackConfig).frame(minHeight: 120)
-                        .font(.system(.caption, design: .monospaced))
-                        .onChange(of: fallbackConfig) { _ in TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }
-                    Text("Fail-back returns to the primary automatically after a 30min hold-down.")
-                        .font(.caption)
-                }
-            }
-            .formStyle(.grouped)
-        }
-        .frame(minWidth: 480, minHeight: 420)
-        .background(WGTheme.balticSea)
-        .foregroundColor(WGTheme.offWhite)
-        .preferredColorScheme(.dark)
-    }
-}
-
-// MARK: - Fail-over tab (upstream "Auto-tunnel" tab): app-wide automation settings
-
-struct FailoverTab: View {
-    // Ben 2026-12-22: app-wide toggles, all ON by default, user-settable variables in UI
     @State private var ddnsRecovery = TunnelManager.loadDDNSRecoveryEnabled()
-    @State private var failoverEnabled = TunnelManager.loadFailoverEnabled()
     @State private var maxSwitches = TunnelManager.intSetting("failoverMaxSwitches", 3)
     @State private var windowHours = TunnelManager.intSetting("failoverWindowHours", 6)
     @State private var holdDownMin = TunnelManager.intSetting("failoverHoldDownMinutes", 30)
     @State private var maxAttempts = TunnelManager.intSetting("failoverMaxAttempts", 2)
     @State private var staleSec = TunnelManager.intSetting("failoverStaleThresholdSec", 180)
     @State private var lastEvent = TunnelManager.lastFailoverEvent()
+    @State private var showFallbackEditor = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                SectionHeader(text: "Configuration")
+                Button { showEditor = true } label: {
+                    IconRow(icon: "doc.text", title: "Edit configuration") {
+                        Image(systemName: "chevron.right").foregroundColor(WGTheme.coolGray).font(.caption)
+                    }
+                }
+                .buttonStyle(.plain)
+                RowDivider()
+
+                SectionHeader(text: "Fail-over")
+                IconRow(icon: "arrow.triangle.2.circlepath", title: "Enable fail-over to fallback",
+                        subtitle: "Fail-back returns to the primary automatically after a hold-down.") {
+                    Toggle("", isOn: $failoverEnabled).labelsHidden().tint(WGTheme.aqua)
+                        .onChange(of: failoverEnabled) { _ in TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }
+                }
+                RowDivider()
+                Button { showFallbackEditor = true } label: {
+                    IconRow(icon: "network", title: "Fallback configuration", subtitle: fallbackConfig.isEmpty ? "None" : "Configured") {
+                        Image(systemName: "chevron.right").foregroundColor(WGTheme.coolGray).font(.caption)
+                    }
+                }
+                .buttonStyle(.plain)
+                RowDivider()
+
+                SectionHeader(text: "Automation")
+                IconRow(icon: "arrow.clockwise", title: "Dynamic DNS auto-update",
+                        subtitle: "Re-resolve endpoint hostnames when their IP changes") {
+                    Toggle("", isOn: $ddnsRecovery).labelsHidden().tint(WGTheme.aqua)
+                        .onChange(of: ddnsRecovery) { _ in TunnelManager.setBoolSetting("ddnsRecoveryEnabled", ddnsRecovery) }
+                }
+                RowDivider()
+                StepperRow(title: "Max fail-overs per window", value: $maxSwitches, in: 1...10, unit: "")
+                    .onChange(of: maxSwitches) { _ in TunnelManager.setIntSetting("failoverMaxSwitches", maxSwitches) }
+                RowDivider()
+                StepperRow(title: "Budget window", value: $windowHours, in: 1...24, unit: "h")
+                    .onChange(of: windowHours) { _ in TunnelManager.setIntSetting("failoverWindowHours", windowHours) }
+                RowDivider()
+                StepperRow(title: "Fail-back delay", value: $holdDownMin, in: 5...120, unit: "min")
+                    .onChange(of: holdDownMin) { _ in TunnelManager.setIntSetting("failoverHoldDownMinutes", holdDownMin) }
+                RowDivider()
+                StepperRow(title: "Max fail-back attempts", value: $maxAttempts, in: 1...5, unit: "")
+                    .onChange(of: maxAttempts) { _ in TunnelManager.setIntSetting("failoverMaxAttempts", maxAttempts) }
+                RowDivider()
+                StepperRow(title: "Unhealthy after", value: $staleSec, in: 60...600, unit: "s")
+                    .onChange(of: staleSec) { _ in TunnelManager.setIntSetting("failoverStaleThresholdSec", staleSec) }
+                RowDivider()
+                Text("Last event: \(lastEvent)").font(.caption).foregroundColor(WGTheme.coolGray)
+                    .padding(.horizontal, 24).padding(.vertical, 8)
+            }
+        }
+        .navigationTitle("TunBridge")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { dismiss() } label: { Image(systemName: "chevron.left").foregroundColor(WGTheme.aqua) }
+            }
+        }
+        .sheet(isPresented: $showEditor) { ConfigEditorSheet(config: $config) }
+        .sheet(isPresented: $showFallbackEditor) { ConfigEditorSheet(config: $fallbackConfig, onSave: { TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }) }
+        .background(WGTheme.balticSea)
+    }
+}
+
+private struct StepperRow: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let unit: String
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(title).foregroundColor(WGTheme.offWhite)
+            Spacer()
+            Text("\(value)\(unit.isEmpty ? "" : " \(unit)")").foregroundColor(WGTheme.coolGray)
+            Stepper("", value: $value, in: range).labelsHidden()
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 10)
+    }
+}
+
+struct ConfigEditorSheet: View {
+    @Binding var config: String
+    var onSave: (() -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Configuration").font(.title2.bold())
+                Spacer()
+                Button("Save") { TunnelManager.saveConfig(config); onSave?(); dismiss() }.tint(WGTheme.aqua)
+                Button("Cancel") { dismiss() }
+            }
+            .padding()
+            TextEditor(text: $config)
+                .font(.system(.caption, design: .monospaced))
+                .padding(.horizontal)
+        }
+        .frame(minWidth: 520, minHeight: 380)
+        .background(WGTheme.balticSea)
+        .foregroundColor(WGTheme.offWhite)
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - Fail-over tab (upstream "Auto-tunnel": banner + pill button + grouped rows)
+
+struct FailoverTab: View {
+    @State private var failoverEnabled = TunnelManager.loadFailoverEnabled()
+    @State private var ddnsRecovery = TunnelManager.loadDDNSRecoveryEnabled()
+    @State private var lastEvent = TunnelManager.lastFailoverEvent()
+    @State private var vpnStatus: NEVPNStatus = .invalid
+    @State private var statusObserver: Any?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Fail-over").font(.largeTitle.bold()).padding(.horizontal, 24).padding(.vertical, 14)
-                Form {
-                    Section("Automation settings (on by default)") {
-                        Toggle("DDNS recovery (re-resolve endpoints)", isOn: $ddnsRecovery)
-                            .tint(WGTheme.aqua)
-                            .onChange(of: ddnsRecovery) { _ in TunnelManager.setBoolSetting("ddnsRecoveryEnabled", ddnsRecovery) }
-                        Toggle("Fail-over + fail-back", isOn: $failoverEnabled)
-                            .tint(WGTheme.aqua)
-                            .onChange(of: failoverEnabled) { _ in TunnelManager.saveFailover(TunnelManager.loadFallbackConfig(), enabled: failoverEnabled) }
-                        Stepper("Max fail-overs per window: \(maxSwitches)", value: $maxSwitches, in: 1...10)
-                            .onChange(of: maxSwitches) { _ in TunnelManager.setIntSetting("failoverMaxSwitches", maxSwitches) }
-                        Stepper("Budget window (hours): \(windowHours)", value: $windowHours, in: 1...24)
-                            .onChange(of: windowHours) { _ in TunnelManager.setIntSetting("failoverWindowHours", windowHours) }
-                        Stepper("Fail-back delay (min): \(holdDownMin)", value: $holdDownMin, in: 5...120)
-                            .onChange(of: holdDownMin) { _ in TunnelManager.setIntSetting("failoverHoldDownMinutes", holdDownMin) }
-                        Stepper("Max fail-back attempts: \(maxAttempts)", value: $maxAttempts, in: 1...5)
-                            .onChange(of: maxAttempts) { _ in TunnelManager.setIntSetting("failoverMaxAttempts", maxAttempts) }
-                        Stepper("Unhealthy after (sec): \(staleSec)", value: $staleSec, in: 60...600)
-                            .onChange(of: staleSec) { _ in TunnelManager.setIntSetting("failoverStaleThresholdSec", staleSec) }
+                Text("Auto-tunnel").font(.largeTitle.bold()).padding(.horizontal, 24).padding(.vertical, 14)
+
+                // Banner (upstream: "Auto-tunnel is not running" + Start pill)
+                HStack(spacing: 12) {
+                    Image(systemName: "info.circle").foregroundColor(WGTheme.aqua)
+                    Text(failoverEnabled ? "Fail-over automation is on" : "Fail-over automation is off")
+                        .foregroundColor(WGTheme.offWhite)
+                    Spacer()
+                    Button(failoverEnabled ? "Stop" : "Start") {
+                        failoverEnabled.toggle()
+                        TunnelManager.saveFailover(TunnelManager.loadFallbackConfig(), enabled: failoverEnabled)
                     }
-                    Section {
-                        Text("Last event: \(lastEvent)").font(.caption)
-                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(WGTheme.aqua)
+                    .foregroundColor(WGTheme.balticSea)
                 }
-                .formStyle(.grouped)
-                .frame(maxWidth: 560)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(WGTheme.shark)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal, 24)
+
+                SectionHeader(text: "Automation")
+                IconRow(icon: "arrow.clockwise", title: "Dynamic DNS auto-update",
+                        subtitle: "Re-resolve endpoint hostnames when their IP changes") {
+                    Toggle("", isOn: $ddnsRecovery).labelsHidden().tint(WGTheme.aqua)
+                        .onChange(of: ddnsRecovery) { _ in TunnelManager.setBoolSetting("ddnsRecoveryEnabled", ddnsRecovery) }
+                }
+                RowDivider()
+                IconRow(icon: "bolt", title: "Fail-over + fail-back",
+                        subtitle: "Switch to the fallback config when the primary is unhealthy") {
+                    Toggle("", isOn: $failoverEnabled).labelsHidden().tint(WGTheme.aqua)
+                        .onChange(of: failoverEnabled) { _ in TunnelManager.saveFailover(TunnelManager.loadFallbackConfig(), enabled: failoverEnabled) }
+                }
+                RowDivider()
+                Text("Last event: \(lastEvent)").font(.caption).foregroundColor(WGTheme.coolGray)
+                    .padding(.horizontal, 24).padding(.vertical, 8)
             }
         }
         .background(WGTheme.balticSea)
-        .foregroundColor(WGTheme.offWhite)
+        .onAppear {
+            statusObserver = TunnelManager.observeStatus { st in vpnStatus = st }
+        }
+        .onDisappear { if let o = statusObserver as? Timer { o.invalidate() } }
     }
 }
 
-// MARK: - Settings tab
+// MARK: - Settings tab (upstream Settings: grouped icon rows)
 
 struct SettingsTab: View {
+    @State private var launchAtLogin = (try? SMAppService.mainApp.status()) == .enabled
+    @State private var darkAppearance = true
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Settings").font(.largeTitle.bold()).padding(.horizontal, 24).padding(.vertical, 14)
-            Form {
-                Section("App") {
-                    Text("TunBridge — family VPN (WireGuard/AmneziaWG) with DDNS recovery, fail-over and fail-back.")
-                        .font(.caption)
-                    if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-                        Text("Version \(v)").font(.caption)
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Settings").font(.largeTitle.bold()).padding(.horizontal, 24).padding(.vertical, 14)
+
+                SectionHeader(text: "General")
+                IconRow(icon: "circle.lefthalf.filled", title: "Appearance", subtitle: darkAppearance ? "Dark" : "Light") {
+                    Image(systemName: "chevron.down").foregroundColor(WGTheme.coolGray).font(.caption)
                 }
+                RowDivider()
+                IconRow(icon: "list.bullet.rectangle", title: "Local logs monitor", subtitle: "Provider log storage with live viewer") {
+                    Image(systemName: "chevron.right").foregroundColor(WGTheme.coolGray).font(.caption)
+                }
+                RowDivider()
+                IconRow(icon: "power", title: "At Login", subtitle: "Launch TunBridge automatically when you log in") {
+                    Toggle("", isOn: $launchAtLogin).labelsHidden().tint(WGTheme.aqua)
+                        .onChange(of: launchAtLogin) { on in
+                            do {
+                                if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                            } catch {
+                                launchAtLogin = (try? SMAppService.mainApp.status()) == .enabled
+                            }
+                        }
+                }
+                RowDivider()
+
+                SectionHeader(text: "About")
+                IconRow(icon: "gearshape", title: "App version",
+                        subtitle: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—", enabled: false) {
+                    EmptyView()
+                }
+                RowDivider()
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 560)
-            .padding(.horizontal, 24)
         }
         .background(WGTheme.balticSea)
-        .foregroundColor(WGTheme.offWhite)
     }
 }
 
-// MARK: - Support tab
+// MARK: - Support tab (upstream Support: Resources / Contact / About link rows)
 
 struct SupportTab: View {
+    private func open(_ s: String) { if let u = URL(string: s) { NSWorkspace.shared.open(u) } }
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Support").font(.largeTitle.bold()).padding(.horizontal, 24).padding(.vertical, 14)
-            VStack(alignment: .leading, spacing: 10) {
-                Button("Getting started guide") {
-                    if let u = URL(string: "https://github.com/sethTN/tunbridge-ios") { NSWorkspace.shared.open(u) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Support").font(.largeTitle.bold()).padding(.horizontal, 24).padding(.vertical, 14)
+                Text("Thank you for using TunBridge!").font(.headline).padding(.horizontal, 24)
+
+                SectionHeader(text: "Resources")
+                LinkRow(icon: "book", title: "Read the docs", action: { open("https://github.com/sethTN/tunbridge-ios") })
+                RowDivider()
+                LinkRow(icon: "globe", title: "App website", action: { open("https://github.com/sethTN/tunbridge-ios") })
+                RowDivider()
+                LinkRow(icon: "ladybug", title: "Open an issue", action: { open("https://github.com/sethTN/tunbridge-ios/issues") })
+                RowDivider()
+
+                SectionHeader(text: "About")
+                IconRow(icon: "gearshape", title: "App version",
+                        subtitle: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—", enabled: false) {
+                    EmptyView()
                 }
-                Button("Report an issue") {
-                    if let u = URL(string: "https://github.com/sethTN/tunbridge-ios/issues") { NSWorkspace.shared.open(u) }
-                }
+                RowDivider()
             }
-            .padding(.horizontal, 24)
-            Spacer()
         }
         .background(WGTheme.balticSea)
-        .foregroundColor(WGTheme.offWhite)
+    }
+}
+
+private struct LinkRow: View {
+    let icon: String
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            IconRow(icon: icon, title: title) {
+                Image(systemName: "arrow.up.right.square").foregroundColor(WGTheme.coolGray).font(.caption)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
