@@ -288,7 +288,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         log("setTunnelNetworkSettings…")
         setTunnelNetworkSettings(settings) { error in
-            log("settings applied, error=\(error?.localizedDescription ?? "none")")
+            self.log("settings applied, error=\(error?.localizedDescription ?? "none")")
             if let error = error {
                 // R2-15: the engine is already running — stop it so a retry can
                 // start cleanly instead of hitting "tunnel already running".
