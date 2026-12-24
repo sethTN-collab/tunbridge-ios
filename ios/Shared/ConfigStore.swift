@@ -36,14 +36,14 @@ enum ConfigStore {
             p.arguments = ["-f", "%Su", "/dev/console"]
             let pipe = Pipe()
             p.standardOutput = pipe
-            guard (try? p.run()) == true else { return UserDefaults(suiteName: appGroup) }
+            guard (try? p.run()) != nil else { return UserDefaults(suiteName: appGroup) }
             p.waitUntilExit()
             if p.terminationStatus == 0,
                let data = try? pipe.fileHandleForReading.readToEnd(),
                let user = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !user.isEmpty, user != "root", user != "loginwindow",
-               let d = UserDefaults(contentsOfFile: "/Users/\(user)/Library/Group Containers/\(appGroup).plist") {
-                return d
+               let path = "/Users/\(user)/Library/Group Containers/\(appGroup).plist"
+            if let d = UserDefaults(contentsOfFile: path) { return d }
             }
         }
         #endif
