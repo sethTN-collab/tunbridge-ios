@@ -49,8 +49,26 @@ private enum Tab: String, CaseIterable, Identifiable {
     }
 }
 
+// One shared status observer for the whole app (2026-12-24: per-tab observers each blocked the
+// main thread via loadAllFromPreferences — the tab-switch lag Ben reported).
+final class VPNStatusModel: ObservableObject {
+    static let shared = VPNStatusModel()
+    @Published var status: NEVPNStatus = .invalid
+    @Published var lastEvent: String = TunnelManager.lastFailoverEvent()
+    private var observer: Any?
+    private init() {
+        observer = TunnelManager.observeStatus { st in
+            DispatchQueue.main.async {
+                self.status = st
+                self.lastEvent = TunnelManager.lastFailoverEvent()
+            }
+        }
+    }
+}
+
 struct ContentView: View {
     @State private var tab: Tab = .tunnels
+    @ObservedObject private var vpn = VPNStatusModel.shared
 
     var body: some View {
         HStack(spacing: 0) {
@@ -150,16 +168,15 @@ private struct IconRow<Trailing: View>: View {
 struct TunnelsTab: View {
     @State private var config = TunnelManager.loadConfig() ?? ""
     @State private var status = "Idle"
-    @State private var vpnStatus: NEVPNStatus = .invalid
-    @State private var statusObserver: Any?
+    @ObservedObject private var vpn = VPNStatusModel.shared
     @State private var showImporter = false
     @State private var showEditor = false
     @State private var navPath: [String] = []
 
-    private var isConnected: Bool { vpnStatus == .connected }
+    private var isConnected: Bool { vpn.status == .connected }
     private var statusText: String {
         if !status.isEmpty && status != "Connected" && status != "Idle" { return status }
-        switch vpnStatus {
+        switch vpn.status {
         case .connected: return "Connected"
         case .connecting, .reasserting: return "Connecting…"
         default: return "Idle"
@@ -261,13 +278,6 @@ struct TunnelsTab: View {
             }
         }
         .sheet(isPresented: $showEditor) { ConfigEditorSheet(config: $config) }
-        .onAppear {
-            statusObserver = TunnelManager.observeStatus { st in
-                vpnStatus = st
-                if st == .disconnected || st == .invalid { status = "" }
-            }
-        }
-        .onDisappear { if let o = statusObserver as? Timer { o.invalidate() } }
     }
 }
 
@@ -394,9 +404,8 @@ struct ConfigEditorSheet: View {
 struct FailoverTab: View {
     @State private var failoverEnabled = TunnelManager.loadFailoverEnabled()
     @State private var ddnsRecovery = TunnelManager.loadDDNSRecoveryEnabled()
-    @State private var lastEvent = TunnelManager.lastFailoverEvent()
-    @State private var vpnStatus: NEVPNStatus = .invalid
-    @State private var statusObserver: Any?
+    @ObservedObject private var vpn = VPNStatusModel.shared
+    private var lastEvent: String { vpn.lastEvent }
 
     var body: some View {
         ScrollView {
@@ -441,10 +450,6 @@ struct FailoverTab: View {
             }
         }
         .background(WGTheme.balticSea)
-        .onAppear {
-            statusObserver = TunnelManager.observeStatus { st in vpnStatus = st }
-        }
-        .onDisappear { if let o = statusObserver as? Timer { o.invalidate() } }
     }
 }
 

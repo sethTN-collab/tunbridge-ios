@@ -48,12 +48,11 @@ struct TunBridgeMacApp: App {
 struct MenuBarView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var status = "Idle"
-    @State private var vpnStatus: NEVPNStatus = .invalid
-    @State private var statusObserver: Any?
-    @State private var lastEvent = TunnelManager.lastFailoverEvent()
+    @ObservedObject private var vpn = VPNStatusModel.shared
+    private var lastEvent: String { vpn.lastEvent }
     private var statusText: String {
         if !status.isEmpty && status != "Idle" && status != "Connected" { return status }
-        return vpnStatus == .connected ? "Connected" : (vpnStatus == .connecting || vpnStatus == .reasserting ? "Connecting…" : "Idle")
+        return vpn.status == .connected ? "Connected" : (vpn.status == .connecting || vpn.status == .reasserting ? "Connecting…" : "Idle")
     }
 
     var body: some View {
@@ -73,12 +72,5 @@ struct MenuBarView: View {
         Divider()
         Button("Quit") { NSApplication.shared.terminate(nil) }
         }
-        .onAppear {
-            statusObserver = TunnelManager.observeStatus { st in
-                vpnStatus = st
-                if st == .disconnected || st == .invalid { status = "" }
-            }
-        }
-        .onDisappear { if let o = statusObserver as? Timer { o.invalidate() } }
     }
 }

@@ -177,20 +177,16 @@ enum TunnelManager {
     }
 
     // R4 (review): UI status must track the real tunnel status, not the start call's nil error.
+    // 2026-12-24: must NOT block the calling thread — loadAllFromPreferences can take seconds with
+    // a sysex installed; the old currentStatusSync() semaphore froze the main thread on every
+    // tab switch (Ben-reported UI lag). Initial callback is async too.
     @discardableResult
     static func observeStatus(_ cb: @escaping (NEVPNStatus) -> Void) -> Any {
-        cb(currentStatusSync())
+        status { cb($0) }
         let t = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
             status { cb($0) }
         }
         return t
-    }
-    private static func currentStatusSync() -> NEVPNStatus {
-        var result: NEVPNStatus = .invalid
-        let sem = DispatchSemaphore(value: 0)
-        status { result = $0; sem.signal() }
-        sem.wait(timeout: .now() + 2)
-        return result
     }
 
     static func stop() {
