@@ -33,9 +33,15 @@ struct TunBridgeMacApp: App {
         MenuBarExtra("TunBridge", systemImage: "lock.shield") {
             MenuBarView()
         }
+        // Match upstream wg-tunnel desktop: a real window visible on launch
+        // (upstream Main.kt: MaterialDecoratedWindow(visible=true), min 640x480),
+        // app keeps running when the window is closed (upstream onCloseRequest = hide).
         WindowGroup("TunBridge") {
             ContentView()
         }
+        .defaultLaunchBehavior(.presented)
+        .windowMinimumSize(width: 640, height: 480)
+        .windowResizability(.contentSize)
     }
 }
 
