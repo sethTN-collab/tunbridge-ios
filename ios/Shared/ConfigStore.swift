@@ -23,32 +23,40 @@ enum ConfigStore {
     #endif
     static let keyConfig = "wgConfig"
 
-    /// R4 (review): on macOS the system extension runs as ROOT, where
-    /// UserDefaults(suiteName:) resolves to /var/root's container — not the logged-in
-    /// user's — so tunables/generation would never reach the sysex. As root, read the
-    /// console user's group-container plist directly. On iOS (appex runs as the user)
-    /// the plain suite is correct.
     static func sharedDefaults() -> UserDefaults? {
         #if os(macOS)
-        if getuid() == 0 {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/stat")
-            p.arguments = ["-f", "%Su", "/dev/console"]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            guard (try? p.run()) != nil else { return UserDefaults(suiteName: appGroup) }
-            p.waitUntilExit()
-            if p.terminationStatus == 0,
-               let data = try? pipe.fileHandleForReading.readToEnd(),
-               let user = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !user.isEmpty, user != "root", user != "loginwindow" {
-                let path = "/Users/\(user)/Library/Group Containers/\(appGroup).plist"
-                if let d = UserDefaults(contentsOfFile: path) { return d }
-            }
+        // R4 (review): on macOS the system extension runs as ROOT, where
+        // UserDefaults(suiteName:) resolves under /var/root, so the app group
+        // would never be shared with the logged-in user's app. Point HOME at the
+        // console user BEFORE any CFPreferences resolution so the suite lands on
+        // /Users/<user>/Library/Group Containers/<appGroup>.plist. (UserDefaults
+        // (contentsOfFile:) no longer exists in the macOS 15 SDK.)
+        // main.swift also sets this at process start; this is the lazy-init backstop.
+        if getuid() == 0, let user = consoleUser() {
+            setenv("HOME", "/Users/\(user)", 1)
         }
         #endif
         return UserDefaults(suiteName: appGroup)
     }
+
+    #if os(macOS)
+    private static func consoleUser() -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/stat")
+        p.arguments = ["-f", "%Su", "/dev/console"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        guard (try? p.run()) != nil else { return nil }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0,
+              let data = try? pipe.fileHandleForReading.readToEnd(),
+              let user = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !user.isEmpty, user != "root", user != "loginwindow"
+        else { return nil }
+        return user
+    }
+    #endif
+
     static let keyFallback = "wgFallbackConfig"
 
     private static var cachedAccessGroup: String?
