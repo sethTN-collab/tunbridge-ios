@@ -138,8 +138,29 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private func fail(_ code: Int, _ message: String, _ completionHandler: @escaping (Error?) -> Void) {
         // Review C-1/PT-1/F-01: NEVER report success on a failed start. A real
         // error makes NetworkExtension tear the tunnel down and show failure.
+        log("FAIL \(code): \(message)")
+        // 2026-12-24 (Ben: "no error shown"): sysex runs as root → its NSLog lands in the
+        // system log (unreadable headless). Mirror the error to the app-group file log AND
+        // shared defaults/keychain so the app UI can display it.
+        ConfigStore.save("\(message) (code \(code))", forKey: "lastStartError")
+        ConfigStore.sharedDefaults()?.set("\(message) (code \(code))", forKey: "lastStartError")
         completionHandler(NSError(domain: "TunBridge.PacketTunnel", code: code,
                                   userInfo: [NSLocalizedDescriptionKey: message]))
+    }
+
+    /// Append a line to the app-group container log (sysex runs as root; unified log needs
+    /// sudo to read — this file is readable by the console user over ssh).
+    private func log(_ msg: String) {
+        NSLog("TunBridge.PacketTunnel: %@", msg)
+        if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ConfigStore.appGroup) {
+            let url = dir.appendingPathComponent("provider.log")
+            let line = "\(Date().ISO8601Format()) \(msg)\n"
+            if let h = try? FileHandle(forWritingTo: url) {
+                try? h.seekToEnd(); try? h.write(contentsOf: Data(line.utf8)); try? h.close()
+            } else {
+                try? line.write(to: url, atomically: true, encoding: .utf8)
+            }
+        }
     }
 
     /// Builds NE network settings entirely from the config (review H-2/H-3).
@@ -256,14 +277,18 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         // gomobile exposes Go func StartTunnel as MobileStartTunnel(config, tunFd, &error) -> Bool
+        log("startTunnel: config \(config.count) chars, fd \(fd)")
         var goErr: NSError?
         let ok = MobileStartTunnel(config, Int(fd), &goErr)
+        log("MobileStartTunnel -> \(ok) err=\(goErr?.localizedDescription ?? "none")")
         if !ok {
             completionHandler(goErr ?? NSError(domain: "TunBridge.PacketTunnel", code: 5,
                                                userInfo: [NSLocalizedDescriptionKey: "engine start failed"]))
             return
         }
+        log("setTunnelNetworkSettings…")
         setTunnelNetworkSettings(settings) { error in
+            log("settings applied, error=\(error?.localizedDescription ?? "none")")
             if let error = error {
                 // R2-15: the engine is already running — stop it so a retry can
                 // start cleanly instead of hitting "tunnel already running".

@@ -14,6 +14,25 @@ enum TunnelManager {
 
     @discardableResult
     static func saveConfig(_ config: String) -> Bool { ConfigStore.save(config, forKey: ConfigStore.keyConfig) }
+
+    // 2026-12-24 (Ben): tunnel display name — set from the imported file's name (upstream
+    // wg-tunnel names tunnels from the .conf filename); renameable in the detail view.
+    static func lastStartError() -> String {
+        ConfigStore.sharedDefaults()?.string(forKey: "lastStartError") ?? ""
+    }
+    static func clearStartError() {
+        ConfigStore.sharedDefaults()?.removeObject(forKey: "lastStartError")
+        _ = ConfigStore.save("", forKey: "lastStartError")
+    }
+
+    static func tunnelName() -> String {
+        guard let d = defaults, let n = d.string(forKey: "tunnelName"), !n.isEmpty else { return "TunBridge" }
+        return n
+    }
+    static func setTunnelName(_ n: String) {
+        let t = n.trimmingCharacters(in: .whitespacesAndNewlines)
+        defaults?.set(t.isEmpty ? "TunBridge" : t, forKey: "tunnelName")
+    }
     static func loadConfig() -> String? {
         if let v = ConfigStore.load(ConfigStore.keyConfig) { return v }
         // R2-7: one-time migration from pre-Keychain defaults storage.
@@ -101,7 +120,10 @@ enum TunnelManager {
         func request(_ request: OSSystemExtensionRequest,
                      actionForReplacingExtension existing: OSSystemExtensionProperties,
                      withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
-            guard ext.teamIdentifier == existing.teamIdentifier,
+            // SDK fact (verified vs macOS SDK header): OSSystemExtensionProperties has NO
+            // teamIdentifier — only bundleIdentifier/bundleVersion/isEnabled etc. Both sides
+            // are our own embedded sysex, so bundle ID equality + version guard is the check.
+            guard ext.bundleIdentifier == existing.bundleIdentifier,
                   ext.bundleVersion.compare(existing.bundleVersion, options: .numeric) != .orderedAscending else {
                 onFailed(NSError(domain: "TunBridge", code: 10, userInfo: [NSLocalizedDescriptionKey: "sysex replacement rejected (different team or older version)"]))
                 return .cancel
@@ -124,11 +146,9 @@ enum TunnelManager {
 
     static func start(completion: @escaping (Error?) -> Void) {
         bumpGeneration()
-        // R4: if the sysex is already active, skip the activation request entirely.
-        let alreadyActive = OSSystemExtensionManager.shared.extensions.contains {
-            $0.bundleIdentifier == "com.sethtn.tunbridge.mac.PacketTunnel" && $0.isActivated
-        }
-        if alreadyActive { startVPN(completion: completion); return }
+        // R4: OSSystemExtensionManager has no public "list extensions" API in the current
+        // SDK (verified vs header), so no pre-check; sysextd treats a repeat activation
+        // request for an already-active extension as an immediate .completed.
         let delegate = SysexActivationDelegate(
             onActivated: { startVPN(completion: completion) },
             onFailed: { completion($0) },
@@ -164,6 +184,7 @@ enum TunnelManager {
                     mgr.loadFromPreferences { err in
                         if let err = err { completion(err); return }
                         do {
+                            clearStartError()
                             try mgr.connection.startVPNTunnel()
                             completion(nil)
                         } catch {
@@ -176,20 +197,16 @@ enum TunnelManager {
     }
 
     // R4 (review): UI status must track the real tunnel status, not the start call's nil error.
+    // 2026-12-24: must NOT block the calling thread — loadAllFromPreferences can take seconds with
+    // a sysex installed; the old currentStatusSync() semaphore froze the main thread on every
+    // tab switch (Ben-reported UI lag). Initial callback is async too.
     @discardableResult
     static func observeStatus(_ cb: @escaping (NEVPNStatus) -> Void) -> Any {
-        cb(currentStatusSync())
+        status { cb($0) }
         let t = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
             status { cb($0) }
         }
         return t
-    }
-    private static func currentStatusSync() -> NEVPNStatus {
-        var result: NEVPNStatus = .invalid
-        let sem = DispatchSemaphore(value: 0)
-        status { result = $0; sem.signal() }
-        sem.wait(timeout: .now() + 2)
-        return result
     }
 
     static func stop() {
