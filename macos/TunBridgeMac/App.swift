@@ -50,6 +50,7 @@ struct MenuBarView: View {
     }
 
     var body: some View {
+        VStack {
         Text("TunBridge: \(statusText)")
         Text("Last event: \(lastEvent)").font(.caption)
         Divider()
@@ -63,12 +64,13 @@ struct MenuBarView: View {
         }
         Divider()
         Button("Quit") { NSApplication.shared.terminate(nil) }
-    }
-    .onAppear {
-        statusObserver = TunnelManager.observeStatus { st in
-            vpnStatus = st
-            if st == .disconnected || st == .invalid { status = "" }
         }
+        .onAppear {
+            statusObserver = TunnelManager.observeStatus { st in
+                vpnStatus = st
+                if st == .disconnected || st == .invalid { status = "" }
+            }
+        }
+        .onDisappear { if let o = statusObserver as? Timer { o.invalidate() } }
     }
-    .onDisappear { if let o = statusObserver as? Timer { o.invalidate() } }
 }
