@@ -1,0 +1,207 @@
+import Foundation
+import NetworkExtension
+import SystemExtensions
+
+/// macOS tunnel manager. Unlike iOS (NEVPNManager.shared), macOS uses
+/// NETunnelProviderManager. Configs live in the Keychain via ConfigStore
+/// (review H-13); providerConfiguration carries only references. Managers are
+/// matched by provider bundle id (review: managers?.first could reconfigure
+/// another VPN's profile).
+enum TunnelManager {
+    static let suite = ConfigStore.appGroup
+    static let defaults = UserDefaults(suiteName: suite)
+    static let providerBundleId = "com.sethtn.tunbridge.mac.PacketTunnel"
+
+    @discardableResult
+    static func saveConfig(_ config: String) -> Bool { ConfigStore.save(config, forKey: ConfigStore.keyConfig) }
+    static func loadConfig() -> String? {
+        if let v = ConfigStore.load(ConfigStore.keyConfig) { return v }
+        // R2-7: one-time migration from pre-Keychain defaults storage.
+        if let legacy = defaults?.string(forKey: "wgConfig"), !legacy.isEmpty {
+            // R3 (N-3/F4/F-6/F3-2/N5): never destroy the only copy — delete the
+            // legacy defaults value only after the Keychain write is confirmed.
+            if ConfigStore.save(legacy, forKey: ConfigStore.keyConfig) {
+                defaults?.removeObject(forKey: "wgConfig")
+            }
+            return legacy
+        }
+        return nil
+    }
+    @discardableResult
+    static func saveFailover(_ fallbackConfig: String, enabled: Bool) -> Bool {
+        defaults?.set(enabled, forKey: "failoverEnabled")
+        bumpGeneration() // R4: running coordinator must re-read enabled/fallbacks, not keep stale copy
+        return ConfigStore.save(fallbackConfig, forKey: ConfigStore.keyFallback)
+    }
+    static func loadFallbackConfig() -> String {
+        if let v = ConfigStore.load(ConfigStore.keyFallback) { return v }
+        if let legacy = defaults?.string(forKey: "wgFallbackConfig"), !legacy.isEmpty {
+            if ConfigStore.save(legacy, forKey: ConfigStore.keyFallback) {
+                defaults?.removeObject(forKey: "wgFallbackConfig")
+            }
+            return legacy
+        }
+        return ""
+    }
+
+    // Ben 2026-12-22: all automation ON by default; every tunable is user-settable in the
+    // app UI and persisted in the app-group defaults, which the extension reads each tick.
+    // R4 (review): UserDefaults.bool returns false for a MISSING key, so `?? true` never fired —
+    // fresh installs silently got fail-over/DDNS OFF despite the ON-by-default decision.
+    static func loadFailoverEnabled() -> Bool {
+        guard let d = defaults, d.object(forKey: "failoverEnabled") != nil else { return true }
+        return d.bool(forKey: "failoverEnabled")
+    }
+    static func loadDDNSRecoveryEnabled() -> Bool {
+        guard let d = defaults, d.object(forKey: "ddnsRecoveryEnabled") != nil else { return true }
+        return d.bool(forKey: "ddnsRecoveryEnabled")
+    }
+    static func intSetting(_ key: String, _ def: Int) -> Int {
+        guard let d = defaults, d.object(forKey: key) != nil else { return def }
+        return d.integer(forKey: key)
+    }
+    static func setIntSetting(_ key: String, _ v: Int) {
+        defaults?.set(v, forKey: key)
+        bumpGeneration() // apply to a running tunnel's coordinator (cancels in-flight work)
+    }
+    static func setBoolSetting(_ key: String, _ v: Bool) {
+        defaults?.set(v, forKey: key)
+        bumpGeneration()
+    }
+
+    static func lastFailoverEvent() -> String {
+        if let v = defaults?.string(forKey: "lastFailoverEvent"), !v.isEmpty { return v }
+        if let v = ConfigStore.load("lastFailoverEvent"), !v.isEmpty { return v } // R4: sysex-on-macOS writes here
+        return "none"
+    }
+    static func bumpGeneration() {
+        // manual user action: cancels any in-flight fail-over switch
+        defaults?.set((defaults?.integer(forKey: "failoverGeneration") ?? 0) + 1, forKey: "failoverGeneration")
+    }
+
+    /// The manager belonging to THIS app (review: never mutate managers?.first).
+    private static func ourManager(_ managers: [NETunnelProviderManager]?) -> NETunnelProviderManager? {
+        managers?.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerBundleId }
+    }
+
+    /// Delegate for system-extension activation (Ben 2026-12-22: the macOS packet-tunnel
+    /// provider is a SYSTEM extension — required for Developer ID distribution, TN3134).
+    // R4 (review): one delegate PER REQUEST (the old shared singleton clobbered callbacks on
+    // concurrent starts), retained until its callback fires. Replacement only when the incoming
+    // extension is same-team and not older — otherwise cancel (no silent downgrade).
+    private final class SysexActivationDelegate: NSObject, OSSystemExtensionRequestDelegate {
+        let onActivated: () -> Void
+        let onFailed: (Error) -> Void
+        let onNeedsApproval: () -> Void
+        init(onActivated: @escaping () -> Void, onFailed: @escaping (Error) -> Void, onNeedsApproval: @escaping () -> Void) {
+            self.onActivated = onActivated
+            self.onFailed = onFailed
+            self.onNeedsApproval = onNeedsApproval
+        }
+        func request(_ request: OSSystemExtensionRequest,
+                     actionForReplacingExtension existing: OSSystemExtensionProperties,
+                     withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
+            guard ext.teamIdentifier == existing.teamIdentifier,
+                  ext.bundleVersion.compare(existing.bundleVersion, options: .numeric) != .orderedAscending else {
+                onFailed(NSError(domain: "TunBridge", code: 10, userInfo: [NSLocalizedDescriptionKey: "sysex replacement rejected (different team or older version)"]))
+                return .cancel
+            }
+            return .replace
+        }
+        func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+            NSLog("TunBridge: system extension needs user approval in System Settings")
+            onNeedsApproval()
+        }
+        func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+            if case .completed = result { onActivated() }
+            else { onFailed(NSError(domain: "TunBridge", code: 9, userInfo: [NSLocalizedDescriptionKey: "system extension activation did not complete"])) }
+        }
+        func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+            onFailed(error)
+        }
+    }
+    private static var pendingDelegate: SysexActivationDelegate?
+
+    static func start(completion: @escaping (Error?) -> Void) {
+        bumpGeneration()
+        // R4: if the sysex is already active, skip the activation request entirely.
+        let alreadyActive = OSSystemExtensionManager.shared.extensions.contains {
+            $0.bundleIdentifier == "com.sethtn.tunbridge.mac.PacketTunnel" && $0.isActivated
+        }
+        if alreadyActive { startVPN(completion: completion); return }
+        let delegate = SysexActivationDelegate(
+            onActivated: { startVPN(completion: completion) },
+            onFailed: { completion($0) },
+            onNeedsApproval: { completion(NSError(domain: "TunBridge", code: 11, userInfo: [NSLocalizedDescriptionKey: "approve the system extension in System Settings > General > Login Items & Extensions, then retry"])) }
+        )
+        pendingDelegate = delegate // retain for the request lifetime
+        let request = OSSystemExtensionRequest.activationRequest(
+            forExtensionWithIdentifier: "com.sethtn.tunbridge.mac.PacketTunnel",
+            queue: .main
+        )
+        request.delegate = delegate
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+
+    private static func startVPN(completion: @escaping (Error?) -> Void) {
+        NETunnelProviderManager.loadAllFromPreferences { managers, err in
+            if let err = err { completion(err); return }
+            let mgr = ourManager(managers) ?? NETunnelProviderManager()
+            mgr.loadFromPreferences { err in
+                if let err = err { completion(err); return }
+                let proto = NETunnelProviderProtocol()
+                proto.providerBundleIdentifier = providerBundleId
+                proto.serverAddress = "TunBridge"
+                proto.providerConfiguration = [
+                    "configRef": ConfigStore.keyConfig,
+                    "fallbackRef": ConfigStore.keyFallback,
+                    "failoverEnabled": NSNumber(value: loadFailoverEnabled()),
+                ]
+                mgr.protocolConfiguration = proto
+                mgr.isEnabled = true
+                mgr.saveToPreferences { err in
+                    if let err = err { completion(err); return }
+                    mgr.loadFromPreferences { err in
+                        if let err = err { completion(err); return }
+                        do {
+                            try mgr.connection.startVPNTunnel()
+                            completion(nil)
+                        } catch {
+                            completion(error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // R4 (review): UI status must track the real tunnel status, not the start call's nil error.
+    @discardableResult
+    static func observeStatus(_ cb: @escaping (NEVPNStatus) -> Void) -> Any {
+        cb(currentStatusSync())
+        let t = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+            status { cb($0) }
+        }
+        return t
+    }
+    private static func currentStatusSync() -> NEVPNStatus {
+        var result: NEVPNStatus = .invalid
+        let sem = DispatchSemaphore(value: 0)
+        status { result = $0; sem.signal() }
+        sem.wait(timeout: .now() + 2)
+        return result
+    }
+
+    static func stop() {
+        bumpGeneration()
+        NETunnelProviderManager.loadAllFromPreferences { managers, _ in
+            ourManager(managers)?.connection.stopVPNTunnel()
+        }
+    }
+
+    static func status(completion: @escaping (NEVPNStatus) -> Void) {
+        NETunnelProviderManager.loadAllFromPreferences { managers, _ in
+            completion(ourManager(managers)?.connection.status ?? .invalid)
+        }
+    }
+}

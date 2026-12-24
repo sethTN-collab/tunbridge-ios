@@ -1,0 +1,419 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		2A0000000000000000000001 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000001 /* App.swift */; };
+		2A0000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000002 /* ContentView.swift */; };
+		2A0000000000000000000003 /* TunnelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000003 /* TunnelManager.swift */; };
+		2A0000000000000000000004 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000004 /* PacketTunnelProvider.swift */; };
+		2A0000000000000000000008 /* FailoverCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000009 /* FailoverCoordinator.swift */; };
+		2A0000000000000000000009 /* ConfigStore.swift in Sources (app) */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000010 /* ConfigStore.swift */; };
+		2A000000000000000000000A /* ConfigStore.swift in Sources (ext) */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000010 /* ConfigStore.swift */; };
+		2A0000000000000000000005 /* TunBridgeCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* TunBridgeCore.xcframework */; };
+		2A0000000000000000000006 /* TunBridgeCore.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* TunBridgeCore.xcframework */; settings = {ATTRIBUTES = (Embed, RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
+		2A0000000000000000000007 /* PacketTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 1B0000000000000000000002 /* PacketTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		3D0000000000000000000001 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				2A0000000000000000000006 /* TunBridgeCore.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3D0000000000000000000002 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				2A0000000000000000000007 /* PacketTunnel.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		1A0000000000000000000001 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		1A0000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		1A0000000000000000000003 /* TunnelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelManager.swift; sourceTree = "<group>"; };
+		1A0000000000000000000004 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
+		1A0000000000000000000009 /* FailoverCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FailoverCoordinator.swift; sourceTree = "<group>"; };
+		1A0000000000000000000010 /* ConfigStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigStore.swift; sourceTree = "<group>"; };
+		1A0000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1A0000000000000000000006 /* TunBridge.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TunBridge.entitlements; sourceTree = "<group>"; };
+		1A0000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1A0000000000000000000008 /* PacketTunnel.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PacketTunnel.entitlements; sourceTree = "<group>"; };
+		1A000000000000000000000A /* TunBridgeCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = TunBridgeCore.xcframework; sourceTree = "<group>"; };
+		1B0000000000000000000001 /* TunBridge.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TunBridge.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1B0000000000000000000002 /* PacketTunnel.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PacketTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		3B0000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3B0000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2A0000000000000000000005 /* TunBridgeCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		F0000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				F0000000000000000000003 /* TunBridge */,
+				F0000000000000000000004 /* PacketTunnel */,
+				F0000000000000000000006 /* Shared */,
+				F0000000000000000000005 /* Frameworks */,
+				F0000000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F0000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1B0000000000000000000001 /* TunBridge.app */,
+				1B0000000000000000000002 /* PacketTunnel.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		F0000000000000000000003 /* TunBridge */ = {
+			isa = PBXGroup;
+			children = (
+				1A0000000000000000000001 /* App.swift */,
+				1A0000000000000000000002 /* ContentView.swift */,
+				1A0000000000000000000003 /* TunnelManager.swift */,
+				1A0000000000000000000005 /* Info.plist */,
+				1A0000000000000000000006 /* TunBridge.entitlements */,
+			);
+			path = TunBridge;
+			sourceTree = "<group>";
+		};
+		F0000000000000000000006 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				1A0000000000000000000010 /* ConfigStore.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		F0000000000000000000004 /* PacketTunnel */ = {
+			isa = PBXGroup;
+			children = (
+				1A0000000000000000000004 /* PacketTunnelProvider.swift */,
+				1A0000000000000000000009 /* FailoverCoordinator.swift */,
+				1A0000000000000000000007 /* Info.plist */,
+				1A0000000000000000000008 /* PacketTunnel.entitlements */,
+			);
+			path = PacketTunnel;
+			sourceTree = "<group>";
+		};
+		F0000000000000000000005 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				1A000000000000000000000A /* TunBridgeCore.xcframework */,
+			);
+			name = Frameworks;
+			path = Frameworks;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B0000000000000000000001 /* TunBridge */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E0000000000000000000002 /* Build configuration list for PBXNativeTarget "TunBridge" */;
+			buildPhases = (
+				3A0000000000000000000001 /* Sources */,
+				3B0000000000000000000001 /* Frameworks */,
+				3C0000000000000000000001 /* Resources */,
+				3D0000000000000000000002 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				3E0000000000000000000001 /* PBXTargetDependency */,
+			);
+			name = TunBridge;
+			productName = TunBridge;
+			productReference = 1B0000000000000000000001 /* TunBridge.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B0000000000000000000002 /* PacketTunnel */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E0000000000000000000003 /* Build configuration list for PBXNativeTarget "PacketTunnel" */;
+			buildPhases = (
+				3A0000000000000000000002 /* Sources */,
+				3B0000000000000000000002 /* Frameworks */,
+				3C0000000000000000000002 /* Resources */,
+				3D0000000000000000000001 /* Embed Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PacketTunnel;
+			productName = PacketTunnel;
+			productReference = 1B0000000000000000000002 /* PacketTunnel.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		PRJ000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1630;
+				LastUpgradeCheck = 1630;
+			};
+			buildConfigurationList = E0000000000000000000001 /* Build configuration list for PBXProject "TunBridge" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = F0000000000000000000001;
+			productRefGroup = F0000000000000000000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B0000000000000000000001 /* TunBridge */,
+				B0000000000000000000002 /* PacketTunnel */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3A0000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2A0000000000000000000001 /* App.swift in Sources */,
+				2A0000000000000000000002 /* ContentView.swift in Sources */,
+				2A0000000000000000000003 /* TunnelManager.swift in Sources */,
+				2A0000000000000000000009 /* ConfigStore.swift in Sources (app) */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3A0000000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2A0000000000000000000004 /* PacketTunnelProvider.swift in Sources */,
+				2A0000000000000000000008 /* FailoverCoordinator.swift in Sources */,
+				2A000000000000000000000A /* ConfigStore.swift in Sources (ext) */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		3C0000000000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3C0000000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		3E0000000000000000000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = PRJ000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B0000000000000000000002;
+			remoteInfo = PacketTunnel;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		3E0000000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B0000000000000000000002 /* PacketTunnel */;
+			targetProxy = 3E0000000000000000000002 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		D0000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = 964JR8UN53;
+				CODE_SIGNING_ALLOWED = YES;
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = ("DEBUG=1", "$(inherited)");
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D0000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = 964JR8UN53;
+				CODE_SIGNING_ALLOWED = YES;
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		D0000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = 964JR8UN53;
+				CODE_SIGNING_ALLOWED = YES;
+				CODE_SIGN_ENTITLEMENTS = TunBridge/TunBridge.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TunBridge/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sethtn.tunbridge;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		D0000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = 964JR8UN53;
+				CODE_SIGNING_ALLOWED = YES;
+				CODE_SIGN_ENTITLEMENTS = TunBridge/TunBridge.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TunBridge/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sethtn.tunbridge;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		D0000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = 964JR8UN53;
+				CODE_SIGNING_ALLOWED = YES;
+				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
+				SKIP_INSTALL = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				FRAMEWORK_SEARCH_PATHS = ("$(PROJECT_DIR)/Frameworks", "$(inherited)");
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PacketTunnel/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				PRODUCT_BUNDLE_IDENTIFIER = com.sethtn.tunbridge.PacketTunnel;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		D0000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = 964JR8UN53;
+				CODE_SIGNING_ALLOWED = YES;
+				CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements;
+				SKIP_INSTALL = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				FRAMEWORK_SEARCH_PATHS = ("$(PROJECT_DIR)/Frameworks", "$(inherited)");
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PacketTunnel/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				PRODUCT_BUNDLE_IDENTIFIER = com.sethtn.tunbridge.PacketTunnel;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		E0000000000000000000001 /* Build configuration list for PBXProject "TunBridge" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0000000000000000000001 /* Debug */,
+				D0000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E0000000000000000000002 /* Build configuration list for PBXNativeTarget "TunBridge" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0000000000000000000003 /* Debug */,
+				D0000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E0000000000000000000003 /* Build configuration list for PBXNativeTarget "PacketTunnel" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0000000000000000000005 /* Debug */,
+				D0000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = PRJ000000000000000000001 /* Project object */;
+}

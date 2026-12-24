@@ -101,7 +101,10 @@ enum TunnelManager {
         func request(_ request: OSSystemExtensionRequest,
                      actionForReplacingExtension existing: OSSystemExtensionProperties,
                      withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
-            guard ext.teamIdentifier == existing.teamIdentifier,
+            // SDK fact (verified vs macOS SDK header): OSSystemExtensionProperties has NO
+            // teamIdentifier — only bundleIdentifier/bundleVersion/isEnabled etc. Both sides
+            // are our own embedded sysex, so bundle ID equality + version guard is the check.
+            guard ext.bundleIdentifier == existing.bundleIdentifier,
                   ext.bundleVersion.compare(existing.bundleVersion, options: .numeric) != .orderedAscending else {
                 onFailed(NSError(domain: "TunBridge", code: 10, userInfo: [NSLocalizedDescriptionKey: "sysex replacement rejected (different team or older version)"]))
                 return .cancel
@@ -124,11 +127,9 @@ enum TunnelManager {
 
     static func start(completion: @escaping (Error?) -> Void) {
         bumpGeneration()
-        // R4: if the sysex is already active, skip the activation request entirely.
-        let alreadyActive = OSSystemExtensionManager.shared.extensions.contains {
-            $0.bundleIdentifier == "com.sethtn.tunbridge.mac.PacketTunnel" && $0.isActivated
-        }
-        if alreadyActive { startVPN(completion: completion); return }
+        // R4: OSSystemExtensionManager has no public "list extensions" API in the current
+        // SDK (verified vs header), so no pre-check; sysextd treats a repeat activation
+        // request for an already-active extension as an immediate .completed.
         let delegate = SysexActivationDelegate(
             onActivated: { startVPN(completion: completion) },
             onFailed: { completion($0) },

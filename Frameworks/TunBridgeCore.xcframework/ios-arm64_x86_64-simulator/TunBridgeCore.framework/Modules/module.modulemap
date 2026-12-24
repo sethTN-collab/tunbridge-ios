@@ -1,0 +1,8 @@
+framework module "TunBridgeCore" {
+	header "ref.h"
+    header "Mobile.objc.h"
+    header "Universe.objc.h"
+    header "TunBridgeCore.h"
+
+    export *
+}
