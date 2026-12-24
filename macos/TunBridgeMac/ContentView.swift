@@ -322,19 +322,19 @@ struct TunnelDetailView: View {
                         .onChange(of: ddnsRecovery) { _ in TunnelManager.setBoolSetting("ddnsRecoveryEnabled", ddnsRecovery) }
                 }
                 RowDivider()
-                StepperRow(title: "Max fail-overs per window", value: $maxSwitches, in: 1...10, unit: "")
+                StepperRow(title: "Max fail-overs per window", value: $maxSwitches, range: 1...10, unit: "")
                     .onChange(of: maxSwitches) { _ in TunnelManager.setIntSetting("failoverMaxSwitches", maxSwitches) }
                 RowDivider()
-                StepperRow(title: "Budget window", value: $windowHours, in: 1...24, unit: "h")
+                StepperRow(title: "Budget window", value: $windowHours, range: 1...24, unit: "h")
                     .onChange(of: windowHours) { _ in TunnelManager.setIntSetting("failoverWindowHours", windowHours) }
                 RowDivider()
-                StepperRow(title: "Fail-back delay", value: $holdDownMin, in: 5...120, unit: "min")
+                StepperRow(title: "Fail-back delay", value: $holdDownMin, range: 5...120, unit: "min")
                     .onChange(of: holdDownMin) { _ in TunnelManager.setIntSetting("failoverHoldDownMinutes", holdDownMin) }
                 RowDivider()
-                StepperRow(title: "Max fail-back attempts", value: $maxAttempts, in: 1...5, unit: "")
+                StepperRow(title: "Max fail-back attempts", value: $maxAttempts, range: 1...5, unit: "")
                     .onChange(of: maxAttempts) { _ in TunnelManager.setIntSetting("failoverMaxAttempts", maxAttempts) }
                 RowDivider()
-                StepperRow(title: "Unhealthy after", value: $staleSec, in: 60...600, unit: "s")
+                StepperRow(title: "Unhealthy after", value: $staleSec, range: 60...600, unit: "s")
                     .onChange(of: staleSec) { _ in TunnelManager.setIntSetting("failoverStaleThresholdSec", staleSec) }
                 RowDivider()
                 Text("Last event: \(lastEvent)").font(.caption).foregroundColor(WGTheme.coolGray)
