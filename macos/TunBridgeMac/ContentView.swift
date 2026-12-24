@@ -168,6 +168,7 @@ private struct IconRow<Trailing: View>: View {
 struct TunnelsTab: View {
     @State private var config = TunnelManager.loadConfig() ?? ""
     @State private var status = "Idle"
+    @State private var tunnelName = TunnelManager.tunnelName()
     @ObservedObject private var vpn = VPNStatusModel.shared
     @State private var showImporter = false
     @State private var showEditor = false
@@ -208,29 +209,33 @@ struct TunnelsTab: View {
                 if hasConfig {
                     ScrollView {
                         VStack(spacing: 0) {
-                            // Flat tunnel row (upstream TunnelList item: dot, name, chevron, switch+divider)
-                            Button { navPath.append("detail") } label: {
-                                HStack(spacing: 12) {
-                                    Circle()
-                                        .fill(isConnected ? WGTheme.healthy : WGTheme.coolGray)
-                                        .frame(width: 10, height: 10)
-                                    Text("TunBridge").foregroundColor(WGTheme.offWhite)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").foregroundColor(WGTheme.coolGray).font(.caption)
-                                    Divider().frame(height: 20)
-                                    Toggle("", isOn: Binding(
-                                        get: { isConnected },
-                                        set: { on in
-                                            if on { TunnelManager.start { err in if let err { status = "Error: \(err.localizedDescription)" } } }
-                                            else { TunnelManager.stop() }
-                                        }))
-                                    .labelsHidden().tint(WGTheme.aqua)
+                            // Flat tunnel row (upstream TunnelList item: dot, name, chevron, switch+divider).
+                            // 2026-12-24: Toggle must live OUTSIDE the row Button — nested in a Button its
+                            // taps were swallowed and "start" did nothing (Ben-reported).
+                            HStack(spacing: 12) {
+                                Button { navPath.append("detail") } label: {
+                                    HStack(spacing: 12) {
+                                        Circle()
+                                            .fill(isConnected ? WGTheme.healthy : WGTheme.coolGray)
+                                            .frame(width: 10, height: 10)
+                                        Text(tunnelName).foregroundColor(WGTheme.offWhite)
+                                        Spacer()
+                                        Image(systemName: "chevron.right").foregroundColor(WGTheme.coolGray).font(.caption)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 12)
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                Divider().frame(height: 20)
+                                Toggle("", isOn: Binding(
+                                    get: { isConnected },
+                                    set: { on in
+                                        if on { TunnelManager.start { err in if let err { status = "Error: \(err.localizedDescription)" } } }
+                                        else { TunnelManager.stop() }
+                                    }))
+                                .labelsHidden().tint(WGTheme.aqua)
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 12)
                             RowDivider()
                         }
                     }
@@ -267,7 +272,7 @@ struct TunnelsTab: View {
                 }
             }
             .navigationDestination(for: String.self) { _ in
-                TunnelDetailView(config: $config, showEditor: $showEditor)
+                TunnelDetailView(config: $config, showEditor: $showEditor, tunnelName: $tunnelName)
             }
             .background(WGTheme.balticSea)
         }
@@ -275,6 +280,9 @@ struct TunnelsTab: View {
             if case .success(let urls) = res, let u = urls.first,
                let s = try? String(contentsOf: u, encoding: .utf8) {
                 config = s; TunnelManager.saveConfig(s)
+                // upstream wg-tunnel names the tunnel from the .conf filename
+                tunnelName = u.deletingPathExtension().lastPathComponent
+                TunnelManager.setTunnelName(tunnelName)
             }
         }
         .sheet(isPresented: $showEditor) { ConfigEditorSheet(config: $config) }
@@ -286,7 +294,9 @@ struct TunnelsTab: View {
 struct TunnelDetailView: View {
     @Binding var config: String
     @Binding var showEditor: Bool
+    @Binding var tunnelName: String
     @Environment(\.dismiss) private var dismiss
+    @State private var showRename = false
     @State private var fallbackConfig = TunnelManager.loadFallbackConfig()
     @State private var failoverEnabled = TunnelManager.loadFailoverEnabled()
     @State private var ddnsRecovery = TunnelManager.loadDDNSRecoveryEnabled()
@@ -302,6 +312,13 @@ struct TunnelDetailView: View {
         ScrollView {
             VStack(spacing: 0) {
                 SectionHeader(text: "Configuration")
+                Button { showRename = true } label: {
+                    IconRow(icon: "pencil", title: "Name", subtitle: tunnelName) {
+                        Image(systemName: "chevron.right").foregroundColor(WGTheme.coolGray).font(.caption)
+                    }
+                }
+                .buttonStyle(.plain)
+                RowDivider()
                 Button { showEditor = true } label: {
                     IconRow(icon: "doc.text", title: "Edit configuration") {
                         Image(systemName: "chevron.right").foregroundColor(WGTheme.coolGray).font(.caption)
@@ -351,10 +368,39 @@ struct TunnelDetailView: View {
                     .padding(.horizontal, 24).padding(.vertical, 8)
             }
         }
-        .navigationTitle("TunBridge")
+        .navigationTitle(tunnelName)
         .sheet(isPresented: $showEditor) { ConfigEditorSheet(config: $config) }
         .sheet(isPresented: $showFallbackEditor) { ConfigEditorSheet(config: $fallbackConfig, onSave: { TunnelManager.saveFailover(fallbackConfig, enabled: failoverEnabled) }) }
+        .sheet(isPresented: $showRename) {
+            RenameSheet(name: $tunnelName)
+        }
         .background(WGTheme.balticSea)
+    }
+}
+
+private struct RenameSheet: View {
+    @Binding var name: String
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Rename tunnel").font(.headline)
+            TextField("Tunnel name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 260)
+            HStack {
+                Button("Cancel") { dismiss() }
+                Button("Save") {
+                    TunnelManager.setTunnelName(name)
+                    dismiss()
+                }
+                .tint(WGTheme.aqua)
+            }
+        }
+        .padding()
+        .frame(width: 320)
+        .background(WGTheme.balticSea)
+        .foregroundColor(WGTheme.offWhite)
+        .preferredColorScheme(.dark)
     }
 }
 

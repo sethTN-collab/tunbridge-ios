@@ -14,6 +14,17 @@ enum TunnelManager {
 
     @discardableResult
     static func saveConfig(_ config: String) -> Bool { ConfigStore.save(config, forKey: ConfigStore.keyConfig) }
+
+    // 2026-12-24 (Ben): tunnel display name — set from the imported file's name (upstream
+    // wg-tunnel names tunnels from the .conf filename); renameable in the detail view.
+    static func tunnelName() -> String {
+        guard let d = defaults, let n = d.string(forKey: "tunnelName"), !n.isEmpty else { return "TunBridge" }
+        return n
+    }
+    static func setTunnelName(_ n: String) {
+        let t = n.trimmingCharacters(in: .whitespacesAndNewlines)
+        defaults?.set(t.isEmpty ? "TunBridge" : t, forKey: "tunnelName")
+    }
     static func loadConfig() -> String? {
         if let v = ConfigStore.load(ConfigStore.keyConfig) { return v }
         // R2-7: one-time migration from pre-Keychain defaults storage.
