@@ -457,7 +457,7 @@ struct FailoverTab: View {
 // MARK: - Settings tab (upstream Settings: grouped icon rows)
 
 struct SettingsTab: View {
-    @State private var launchAtLogin = (try? SMAppService.mainApp.status()) == .enabled
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var darkAppearance = true
 
     var body: some View {
@@ -480,7 +480,7 @@ struct SettingsTab: View {
                             do {
                                 if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
                             } catch {
-                                launchAtLogin = (try? SMAppService.mainApp.status()) == .enabled
+                                launchAtLogin = SMAppService.mainApp.status == .enabled
                             }
                         }
                 }
