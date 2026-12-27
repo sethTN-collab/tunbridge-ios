@@ -17,6 +17,20 @@ enum TunnelManager {
 
     // 2026-12-24 (Ben): tunnel display name — set from the imported file's name (upstream
     // wg-tunnel names tunnels from the .conf filename); renameable in the detail view.
+    /// 2026-12-24: app-side file log in the group container (readable headless over ssh).
+    static func log(_ msg: String) {
+        NSLog("TunBridgeMac: %@", msg)
+        if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ConfigStore.appGroup) {
+            let url = dir.appendingPathComponent("app.log")
+            let line = "\(Date().ISO8601Format()) \(msg)\n"
+            if let h = try? FileHandle(forWritingTo: url) {
+                try? h.seekToEnd(); try? h.write(contentsOf: Data(line.utf8)); try? h.close()
+            } else {
+                try? line.write(to: url, atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
     static func lastStartError() -> String {
         ConfigStore.sharedDefaults()?.string(forKey: "lastStartError") ?? ""
     }
@@ -145,13 +159,14 @@ enum TunnelManager {
     private static var pendingDelegate: SysexActivationDelegate?
 
     static func start(completion: @escaping (Error?) -> Void) {
+        log("start() called")
         bumpGeneration()
         // R4: OSSystemExtensionManager has no public "list extensions" API in the current
         // SDK (verified vs header), so no pre-check; sysextd treats a repeat activation
         // request for an already-active extension as an immediate .completed.
         let delegate = SysexActivationDelegate(
-            onActivated: { startVPN(completion: completion) },
-            onFailed: { completion($0) },
+            onActivated: { log("sysex activation completed"); startVPN(completion: completion) },
+            onFailed: { log("sysex activation failed: \($0.localizedDescription)"); completion($0) },
             onNeedsApproval: { completion(NSError(domain: "TunBridge", code: 11, userInfo: [NSLocalizedDescriptionKey: "approve the system extension in System Settings > General > Login Items & Extensions, then retry"])) }
         )
         pendingDelegate = delegate // retain for the request lifetime
@@ -164,8 +179,9 @@ enum TunnelManager {
     }
 
     private static func startVPN(completion: @escaping (Error?) -> Void) {
+        log("startVPN: loadAllFromPreferences…")
         NETunnelProviderManager.loadAllFromPreferences { managers, err in
-            if let err = err { completion(err); return }
+            if let err = err { log("loadAll err: \(err.localizedDescription)"); completion(err); return }
             let mgr = ourManager(managers) ?? NETunnelProviderManager()
             mgr.loadFromPreferences { err in
                 if let err = err { completion(err); return }
@@ -179,15 +195,19 @@ enum TunnelManager {
                 ]
                 mgr.protocolConfiguration = proto
                 mgr.isEnabled = true
+                log("saving preferences…")
                 mgr.saveToPreferences { err in
-                    if let err = err { completion(err); return }
+                    if let err = err { log("saveToPreferences err: \(err.localizedDescription)"); completion(err); return }
+                    log("preferences saved")
                     mgr.loadFromPreferences { err in
                         if let err = err { completion(err); return }
                         do {
                             clearStartError()
                             try mgr.connection.startVPNTunnel()
+                            log("startVPNTunnel called OK")
                             completion(nil)
                         } catch {
+                            log("startVPNTunnel threw: \(error.localizedDescription)")
                             completion(error)
                         }
                     }
