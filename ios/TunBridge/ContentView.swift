@@ -184,7 +184,6 @@ struct TunnelsTab: View {
 struct TunnelDetailSheet: View {
     @Binding var config: String
     let fallbackConfig: String
-    let failoverEnabled: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var fallbackDraft: String
     @State private var failoverOn: Bool
