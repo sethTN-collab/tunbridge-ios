@@ -191,7 +191,7 @@ struct TunnelDetailSheet: View {
     init(config: Binding<String>, fallbackConfig: String, failoverEnabled: Bool) {
         self._config = config
         self.fallbackConfig = fallbackConfig
-        self.failoverOn = failoverEnabled
+        self._failoverOn = State(initialValue: failoverEnabled)
         self._fallbackDraft = State(initialValue: fallbackConfig)
     }
 
