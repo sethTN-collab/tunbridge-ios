@@ -346,13 +346,10 @@
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_ENTITLEMENTS = TunBridgeMac/TunBridgeMac.entitlements;
 				ENABLE_HARDENED_RUNTIME = YES;
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_STYLE = Automatic;
 				OTHER_CODE_SIGN_FLAGS = (
 					"--timestamp",
 				);
-				CODE_SIGN_IDENTITY = "Developer ID Application";
-				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac DeveloperID";
-				PROVISIONING_PROFILE = 94233308-05c3-4a89-9f1e-e1a1d4b9057e;
 				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TunBridgeMac/Info.plist;
@@ -393,13 +390,10 @@
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_ENTITLEMENTS = PacketTunnelMac/PacketTunnelMac.entitlements;
 				ENABLE_HARDENED_RUNTIME = YES;
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_STYLE = Automatic;
 				OTHER_CODE_SIGN_FLAGS = (
 					"--timestamp",
 				);
-				CODE_SIGN_IDENTITY = "Developer ID Application";
-				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac PacketTunnel DeveloperID";
-				PROVISIONING_PROFILE = c5a6b577-27cc-4167-95b0-397eb228ec61;
 				CURRENT_PROJECT_VERSION = 2;
 				FRAMEWORK_SEARCH_PATHS = ("$(PROJECT_DIR)/../ios/Frameworks", "$(inherited)");
 				GENERATE_INFOPLIST_FILE = NO;
