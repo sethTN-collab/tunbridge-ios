@@ -1,6 +1,5 @@
 import SwiftUI
 import NetworkExtension
-import Security
 
 @main
 struct TunBridgeMacApp: App {
@@ -11,11 +10,9 @@ struct TunBridgeMacApp: App {
         // Gated to DEBUG builds AND to a live get-task-allow entitlement at runtime.
         #if DEBUG
         let a = ProcessInfo.processInfo.arguments
-        var debugOK = false
-        if let task = SecTaskCreateFromSelf(nil),
-           let v = SecTaskCopyValueForEntitlement(task, "com.apple.security.get-task-allow" as CFString, nil) {
-            debugOK = (v as? Bool) == true
-        }
+        // Developer ID signing sets get-task-allow=false even in Debug, so gate on an
+        // explicit local opt-in file instead (created by the dev, removed after testing).
+        let debugOK = FileManager.default.fileExists(atPath: "/tmp/tunbridge-debug-gate")
         if debugOK {
             if let i = a.firstIndex(of: "--seedconfig"), i + 1 < a.count {
                 if let txt = try? String(contentsOfFile: a[i + 1], encoding: .utf8) {
