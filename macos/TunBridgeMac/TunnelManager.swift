@@ -174,6 +174,11 @@ enum TunnelManager {
     }
 
     private final class SysexDeactivationDelegate: NSObject, OSSystemExtensionRequestDelegate {
+        func request(_ request: OSSystemExtensionRequest,
+                     actionForReplacingExtension existing: OSSystemExtensionProperties,
+                     withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
+            .replace
+        }
         func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
             log("deactivation needs user approval in System Settings")
         }
