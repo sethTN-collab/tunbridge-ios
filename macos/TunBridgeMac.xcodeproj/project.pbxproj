@@ -352,7 +352,7 @@
 				);
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac DeveloperID";
-				PROVISIONING_PROFILE = 945ba197-fb5d-4de0-8145-d48547540c6c;
+				PROVISIONING_PROFILE = a3478780-7d25-4ce7-a7c5-20e075c3cb5e;
 				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TunBridgeMac/Info.plist;
@@ -376,7 +376,7 @@
 				);
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac DeveloperID";
-				PROVISIONING_PROFILE = 945ba197-fb5d-4de0-8145-d48547540c6c;
+				PROVISIONING_PROFILE = a3478780-7d25-4ce7-a7c5-20e075c3cb5e;
 				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TunBridgeMac/Info.plist;
@@ -399,7 +399,7 @@
 				);
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac PacketTunnel DeveloperID";
-				PROVISIONING_PROFILE = c9ff5de1-1520-4bc6-bbb9-67fa1d213ef1;
+				PROVISIONING_PROFILE = 9cb30aa4-3f0e-4ae0-a992-b93021cc6529;
 				CURRENT_PROJECT_VERSION = 2;
 				FRAMEWORK_SEARCH_PATHS = ("$(PROJECT_DIR)/../ios/Frameworks", "$(inherited)");
 				GENERATE_INFOPLIST_FILE = NO;
@@ -425,7 +425,7 @@
 				);
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				PROVISIONING_PROFILE_SPECIFIER = "TunBridgeMac PacketTunnel DeveloperID";
-				PROVISIONING_PROFILE = c9ff5de1-1520-4bc6-bbb9-67fa1d213ef1;
+				PROVISIONING_PROFILE = 9cb30aa4-3f0e-4ae0-a992-b93021cc6529;
 				CURRENT_PROJECT_VERSION = 2;
 				FRAMEWORK_SEARCH_PATHS = ("$(PROJECT_DIR)/../ios/Frameworks", "$(inherited)");
 				GENERATE_INFOPLIST_FILE = NO;
