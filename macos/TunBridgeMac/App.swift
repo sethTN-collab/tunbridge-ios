@@ -5,6 +5,7 @@ import Security
 @main
 struct TunBridgeMacApp: App {
     init() {
+        TunnelManager.log("app launched v\(Bundle.main.infoDictionary?["CFBundleVersion"] ?? "?")")
         // R4 (review): test hooks must NEVER ship in a release binary — any local process could
         // otherwise relaunch us with --args to overwrite the keychain VPN config and auto-connect.
         // Gated to DEBUG builds AND to a live get-task-allow entitlement at runtime.
