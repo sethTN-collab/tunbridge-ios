@@ -1,5 +1,6 @@
 import SwiftUI
 import NetworkExtension
+import SystemExtensions
 
 @main
 struct TunBridgeMacApp: App {
@@ -18,6 +19,9 @@ struct TunBridgeMacApp: App {
                 if let txt = try? String(contentsOfFile: a[i + 1], encoding: .utf8) {
                     TunnelManager.saveConfig(txt)
                 }
+            }
+            if a.contains("--deactivate") {
+                TunnelManager.deactivateSysex()
             }
             if a.contains("--autoconnect") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -72,3 +76,4 @@ struct MenuBarView: View {
         }
     }
 }
+

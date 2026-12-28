@@ -156,7 +156,35 @@ enum TunnelManager {
             onFailed(error)
         }
     }
-    private static var pendingDelegate: SysexActivationDelegate?
+    private static var pendingDelegate: (NSObject & OSSystemExtensionRequestDelegate)?
+
+    #if DEBUG
+    /// Debug-only: submit a deactivation request for the installed sysex so a fresh
+    /// version can be installed (removal still needs approval in System Settings).
+    static func deactivateSysex() {
+        log("deactivateSysex() called")
+        let delegate = SysexDeactivationDelegate()
+        pendingDelegate = delegate
+        let request = OSSystemExtensionRequest.deactivationRequest(
+            forExtensionWithIdentifier: providerBundleId,
+            queue: .main
+        )
+        request.delegate = delegate
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+
+    private final class SysexDeactivationDelegate: NSObject, OSSystemExtensionRequestDelegate {
+        func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+            log("deactivation needs user approval in System Settings")
+        }
+        func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+            log("deactivation finished: \(result.rawValue)")
+        }
+        func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+            log("deactivation failed: \(error.localizedDescription)")
+        }
+    }
+    #endif
 
     static func start(completion: @escaping (Error?) -> Void) {
         log("start() called")
